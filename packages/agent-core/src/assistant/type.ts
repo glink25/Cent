@@ -2,6 +2,7 @@ export type ChangeProposal = {
     id: string;
     title: string;
     canRemember?: boolean;
+    rememberLabel?: string;
     diffs: { target: string; before?: unknown; after?: unknown }[];
 };
 
@@ -33,9 +34,11 @@ export type ToolAuthorizationRequest = {
         url: string;
         method: string;
         contentType?: string;
+        headerNames?: string[];
         body?: string;
     };
     canRemember: boolean;
+    rememberLabel?: string;
 };
 
 export type AuthorizeTool = (

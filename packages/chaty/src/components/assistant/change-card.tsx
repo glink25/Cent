@@ -127,6 +127,11 @@ export function ChangeCard({
                                     Content-Type: {website.details.contentType}
                                 </div>
                             )}
+                            {!!website.details.headerNames?.length && (
+                                <div>
+                                    {website.details.headerNames.join(", ")}
+                                </div>
+                            )}
                             {website.details.body !== undefined && (
                                 <pre className="whitespace-pre-wrap break-all border-t pt-2">
                                     {website.details.body}
@@ -174,7 +179,7 @@ export function ChangeCard({
                                     setRemember(event.target.checked)
                                 }
                             />
-                            {t("changeRemember")}
+                            {proposal.rememberLabel ?? t("changeRemember")}
                         </label>
                     )}
                     <div className="flex items-center justify-end gap-2">

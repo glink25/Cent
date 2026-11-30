@@ -67,8 +67,10 @@ export function createPlaygroundTool(
             const allowWrites =
                 Boolean(begin) ||
                 ctx.resources?.get("cent:native-batch-write") === true;
+            const lifetime = new AbortController();
             const executionContext = {
                 ...ctx,
+                signal: lifetime.signal,
                 resources: begin
                     ? (ctx.resources ?? new Map<string, unknown>())
                     : new Map(ctx.resources),
@@ -144,6 +146,9 @@ const fs = Object.freeze({
             );
 
             const batch = begin?.(executionContext);
+            const abort = () => lifetime.abort(ctx.signal?.reason);
+            if (ctx.signal?.aborted) abort();
+            else ctx.signal?.addEventListener("abort", abort, { once: true });
             try {
                 const result = await sandbox.runDefaultExport(
                     `${prelude}${arg.code}`,
@@ -163,6 +168,8 @@ const fs = Object.freeze({
                 };
             } finally {
                 live = false;
+                ctx.signal?.removeEventListener("abort", abort);
+                lifetime.abort();
                 sandbox.destroy();
                 batch?.dispose();
             }
