@@ -11,6 +11,7 @@ import type {
     ToolAuthorizationRequest,
 } from "../../assistant";
 import { ChangeCard, TurnChanges } from "./change-card";
+import { FileDownloadContext } from "./file-download";
 import { Peek, PreviewAnswer, PreviewStatus, Thought, ToolGroup } from "./flow";
 import { useI18n } from "./i18n";
 import { MessageBubble, ReplyActions } from "./message";
@@ -238,6 +239,7 @@ const Turn = memo(
                                             key={item.id}
                                             message={item.message}
                                             hideThought
+                                            filesPending={active}
                                         />
                                     ) : item.kind === "thought" ? (
                                         <Thought
@@ -371,6 +373,7 @@ function TurnDuration({
 
 export function ConversationTurns({
     history,
+    saveFile,
     pending,
     activeTool,
     contextEvents = [],
@@ -386,6 +389,7 @@ export function ConversationTurns({
     branchDisabled,
 }: {
     history: History;
+    saveFile?: (messageId: string | undefined, path: string) => void;
     activity?: RunActivity;
     tools?: Tool[];
     startedAt?: number;
@@ -405,7 +409,7 @@ export function ConversationTurns({
         ? [...contextEvents, pendingContextEvent]
         : contextEvents;
     return (
-        <>
+        <FileDownloadContext.Provider value={saveFile}>
             {turns.map((messages, index) => (
                 <Turn
                     key={messages[0]?.id ?? index}
@@ -451,6 +455,6 @@ export function ConversationTurns({
                     )}
                 />
             ))}
-        </>
+        </FileDownloadContext.Provider>
     );
 }

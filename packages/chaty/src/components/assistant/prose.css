@@ -34,7 +34,8 @@
 .prose p {
 	margin: 0.5em 0;
 }
-.prose a {
+.prose a,
+.prose .chaty-file-download {
 	color: var(--tag-blue);
 	text-decoration: underline;
 }
@@ -212,4 +213,14 @@
 }
 @media (prefers-reduced-motion: reduce) {
     .flow-process { animation: none !important; }
+}
+
+.chaty-file-download {
+	display: inline;
+	cursor: pointer;
+}
+
+.chaty-file-download:disabled {
+	cursor: default;
+	opacity: 0.5;
 }

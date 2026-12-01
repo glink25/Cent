@@ -292,7 +292,11 @@ export function PreviewAnswer({
                 key={`${answer.id ?? ""}-${transition?.revision ?? 0}`}
                 className={transition ? "flow-answer-in" : undefined}
             >
-                <MessageBubble message={answer} hideThought />
+                <MessageBubble
+                    message={answer}
+                    hideThought
+                    filesPending={active}
+                />
             </div>
         </div>
     ) : null;

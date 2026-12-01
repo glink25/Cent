@@ -49,6 +49,8 @@ export type RuntimeConfig = {
     provider: Provider;
     /** Write text to the embedding host's clipboard. */
     copyText?: (text: string) => void | Promise<void>;
+    /** Save a conversation file through the embedding host. */
+    saveFile?: (file: File) => Promise<"saved" | "cancelled">;
     resolveReferences?: ReferenceResolver;
     referenceDraft?: ReferenceDraft;
     saveReferenceDraft?: (draft: ReferenceDraft) => void;

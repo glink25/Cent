@@ -161,6 +161,38 @@ function createNativeBridge(transport: NativeTransport): HostBridge {
                           payload: { text },
                       }))
                 : undefined;
+            host.saveFile = init.saveFileSupport
+                ? async (file) => {
+                      const base64 = await new Promise<string>(
+                          (resolve, reject) => {
+                              const reader = new FileReader();
+                              reader.onload = () =>
+                                  resolve(
+                                      String(reader.result).split(",", 2)[1] ??
+                                          "",
+                                  );
+                              reader.onerror = () => reject(reader.error);
+                              reader.readAsDataURL(
+                                  new Blob([file], {
+                                      type: "application/octet-stream",
+                                  }),
+                              );
+                          },
+                      );
+                      return nativePromise<"saved" | "cancelled">(
+                          transport,
+                          (id) => ({
+                              id,
+                              type: "saveFile",
+                              payload: {
+                                  filename: file.name,
+                                  mime: file.type,
+                                  base64,
+                              },
+                          }),
+                      );
+                  }
+                : undefined;
             if (init.extraPromptSupport) {
                 host.getExtraPrompt = () =>
                     nativePromise<string>(transport, (id) => ({

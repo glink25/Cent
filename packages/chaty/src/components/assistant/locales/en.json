@@ -21,6 +21,8 @@
 	"flowCopy": "Copy message",
 	"flowCopyAnswer": "Copy reply",
 	"flowCopyCode": "Copy code",
+	"fileDownloadMissing": "This file is unavailable in this reply.",
+	"fileDownloadFailed": "Could not save the file.",
 	"flowCopied": "Copied",
 	"flowBranch": "Branch from this reply",
 	"flowBranched": "Branched to a new chat",

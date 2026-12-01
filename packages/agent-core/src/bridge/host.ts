@@ -347,7 +347,7 @@ export async function loadHostRuntimeConfig(
 export function adaptHostRuntime(
     host: HostBridge,
     init: AIChatInitPayload,
-    fallback: Pick<RuntimeConfig, "tools" | "skills" | "copyText">,
+    fallback: Pick<RuntimeConfig, "tools" | "skills" | "copyText" | "saveFile">,
 ): RuntimeConfig {
     const defaultConfigId = init.configs.some(
         (config) => config.id === init.defaultConfigId,
@@ -369,6 +369,7 @@ export function adaptHostRuntime(
     return {
         scope: init.scope,
         copyText: host.copyText?.bind(host) ?? fallback.copyText,
+        saveFile: host.saveFile?.bind(host) ?? fallback.saveFile,
         resolveReferences: host.resolveReferences,
         undoChange: changeControl
             ? (changeId) => changeControl({ operation: "undo", changeId })

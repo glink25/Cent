@@ -1,12 +1,22 @@
 /** biome-ignore-all lint/security/noDangerouslySetInnerHtml: Markdown is rendered from local chat text in this UI shell. */
 import { recordStreamTiming } from "@glink25/agent-core/assistant/stream-scheduling";
+import { parsePlaygroundFileUrl } from "@glink25/agent-core/playground/files";
 import DOMPurify from "dompurify";
 import { Marked } from "marked";
 import { Collapsible } from "radix-ui";
-import { memo, useId, useLayoutEffect, useRef, useState } from "react";
+import {
+    memo,
+    useContext,
+    useId,
+    useLayoutEffect,
+    useMemo,
+    useRef,
+    useState,
+} from "react";
 import "./prose.css";
 import type { Message, Tool } from "@glink25/agent-core";
 import { useCopyText } from "./clipboard";
+import { FileDownloadContext } from "./file-download";
 import { useI18n } from "./i18n";
 import { toolLabel } from "./turn-model";
 
@@ -23,6 +33,13 @@ function escapeHtml(text: string) {
 
 const markdown = new Marked({
     renderer: {
+        link(token) {
+            if (!/^chatyfile:/i.test(token.href)) return false;
+            const label = this.parser.parseInline(token.tokens);
+            const path = parsePlaygroundFileUrl(token.href);
+            if (!path) return label;
+            return `<button type="button" class="chaty-file-download" data-chaty-file="${escapeHtml(path)}">${label}</button>`;
+        },
         code({ text, lang }) {
             const language = lang?.match(/\S+/)?.[0];
             const className = language
@@ -54,11 +71,22 @@ function renderMarkdown(text: string) {
     return html;
 }
 
-function MarkdownAnswer({ text }: { text: string }) {
+function MarkdownAnswer({
+    text,
+    messageId,
+    filesPending,
+}: {
+    text: string;
+    messageId?: string;
+    filesPending?: boolean;
+}) {
     const { t } = useI18n();
     const copy = useCopyText();
+    const saveFile = useContext(FileDownloadContext);
     const body = useRef<HTMLDivElement>(null);
     const html = renderMarkdown(text);
+    // Replacing identical HTML would detach the controls' DOM listeners.
+    const markup = useMemo(() => ({ __html: html }), [html]);
     const label = t("flowCopyCode");
 
     useLayoutEffect(() => {
@@ -95,11 +123,32 @@ function MarkdownAnswer({ text }: { text: string }) {
         };
     }, [html, label, copy]);
 
+    useLayoutEffect(() => {
+        if (!html) return;
+        const buttons = body.current?.querySelectorAll<HTMLButtonElement>(
+            "button.chaty-file-download[data-chaty-file]",
+        );
+        if (!buttons) return;
+        const download = (event: MouseEvent) => {
+            const button = event.currentTarget as HTMLButtonElement;
+            const path = button.dataset.chatyFile;
+            if (!filesPending && path) saveFile?.(messageId, path);
+        };
+        for (const button of buttons) {
+            button.disabled = Boolean(filesPending);
+            button.addEventListener("click", download);
+        }
+        return () => {
+            for (const button of buttons)
+                button.removeEventListener("click", download);
+        };
+    }, [html, filesPending, messageId, saveFile]);
+
     return (
         <div
             ref={body}
             className="prose max-w-none select-text text-[15px] leading-7"
-            dangerouslySetInnerHTML={{ __html: html }}
+            dangerouslySetInnerHTML={markup}
         />
     );
 }
@@ -218,10 +267,12 @@ export const MessageBubble = memo(function MessageBubble({
     message,
     onRerunToolCall,
     hideThought,
+    filesPending,
     tools = [],
 }: {
     message: Message;
     hideThought?: boolean;
+    filesPending?: boolean;
     tools?: Tool[];
     onRerunToolCall?: () => void;
 }) {
@@ -308,6 +359,8 @@ export const MessageBubble = memo(function MessageBubble({
                         )}
                         <MarkdownAnswer
                             text={message.formatted.answer ?? message.raw}
+                            messageId={message.id}
+                            filesPending={filesPending}
                         />
                     </div>
                 </div>

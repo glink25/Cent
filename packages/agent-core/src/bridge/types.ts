@@ -70,6 +70,7 @@ export type AIChatInitPayload = {
     toolAuthorizationSupport?: boolean;
     extraPromptSupport?: boolean;
     clipboardSupport?: boolean;
+    saveFileSupport?: boolean;
     writeBatchSupport?: boolean;
     referenceDraft?: ReferenceDraft;
     configs: AIChatConfig[];
@@ -92,6 +93,7 @@ export type HostRequestHandle = {
 
 export type HostBridge = {
     copyText?: RuntimeConfig["copyText"];
+    saveFile?: RuntimeConfig["saveFile"];
     zen?: <T>(
         operation: ZenOperation,
         params?: unknown,
@@ -176,6 +178,11 @@ export type ToolAuthorizationProposal = {
 export type NativeBridgeMessage =
     | { id: string; type: "getInit" | "getExtraPrompt" }
     | { id: string; type: "copyText"; payload: { text: string } }
+    | {
+          id: string;
+          type: "saveFile";
+          payload: { filename: string; mime: string; base64: string };
+      }
     | {
           id: string;
           type: "zen";

@@ -1,13 +1,14 @@
 import { z } from "zod";
 
-export type PlaygroundFiles = Readonly<Record<string, string>>;
+export type PlaygroundFiles = Readonly<Record<string, string | Blob>>;
 
 const fileLimit = 5 * 1024 * 1024;
 const directoryLimit = 10 * 1024 * 1024;
 const fileCountLimit = 64;
 const encoder = new TextEncoder();
-const bytes = (text: string) => encoder.encode(text).byteLength;
-const path = z
+const bytes = (value: string | Blob) =>
+    typeof value === "string" ? encoder.encode(value).byteLength : value.size;
+const filePath = z
     .string()
     .max(240)
     .refine((value) =>
@@ -21,7 +22,14 @@ const path = z
                     !Object.hasOwn(Object.prototype, part),
             ),
     );
-const text = z.string().max(fileLimit);
+
+export function parsePlaygroundFileUrl(url: string): string | undefined {
+    const prefix = "chatyfile:///";
+    if (!url.startsWith(prefix)) return;
+    const result = filePath.safeParse(url.slice(prefix.length));
+    if (result.success) return result.data;
+}
+
 const range = z
     .object({
         start: z.number().int().nonnegative(),
@@ -30,15 +38,23 @@ const range = z
     .refine(({ start, end }) => end === undefined || end >= start);
 const fileCall = z.discriminatedUnion("method", [
     z.object({ method: z.literal("list") }),
-    z.object({ method: z.literal("read"), path, range: range.optional() }),
-    z.object({ method: z.literal("write"), path, text }),
     z.object({
-        method: z.literal("replace"),
-        path,
-        oldText: text.min(1),
-        newText: text,
+        method: z.literal("read"),
+        path: filePath,
+        range: range.optional(),
     }),
-    z.object({ method: z.literal("remove"), path }),
+    z.object({ method: z.literal("readBytes"), path: filePath }),
+    z.object({
+        method: z.literal("write"),
+        path: filePath,
+        data: z.union([
+            z.string(),
+            z.instanceof(Blob),
+            z.instanceof(ArrayBuffer),
+            z.instanceof(Uint8Array),
+        ]),
+    }),
+    z.object({ method: z.literal("remove"), path: filePath }),
 ]);
 
 /** Supplied by the conversation owner. Updates apply to its current snapshot. */
@@ -57,36 +73,42 @@ export function callPlaygroundFiles(
             .sort(([a], [b]) => a.localeCompare(b))
             .map(([path, value]) => ({ path, bytes: bytes(value) }));
     }
-    if (call.method === "read") {
+    if (call.method === "read" || call.method === "readBytes") {
         const value = store.read()[call.path];
         if (value === undefined) throw new Error("File not found");
+        if (call.method === "readBytes")
+            return typeof value === "string"
+                ? encoder.encode(value)
+                : value.arrayBuffer().then((buffer) => new Uint8Array(buffer));
+        if (typeof value !== "string")
+            throw new Error("Binary file: use fs.readBytes(path)");
         return value.slice(call.range?.start, call.range?.end);
     }
-    store.update((files) => {
-        const previous = files[call.path];
-        if (call.method === "remove") {
-            if (previous === undefined) throw new Error("File not found");
+    if (call.method === "remove") {
+        store.update((files) => {
+            if (!Object.hasOwn(files, call.path))
+                throw new Error("File not found");
             const next = { ...files };
             delete next[call.path];
             return next;
-        }
+        });
+        return { path: call.path };
+    }
 
-        let value: string;
-        if (call.method === "write") {
-            value = call.text;
-        } else {
-            if (previous === undefined) throw new Error("File not found");
-            const at = previous.indexOf(call.oldText);
-            if (at < 0 || previous.indexOf(call.oldText, at + 1) >= 0)
-                throw new Error("Replacement must match exactly once");
-            value =
-                previous.slice(0, at) +
-                call.newText +
-                previous.slice(at + call.oldText.length);
-        }
-        if (value === previous) return files;
-        if (bytes(value) > fileLimit)
-            throw new Error("File size limit exceeded");
+    const { data } = call;
+    if (typeof data === "string" && data.length > fileLimit)
+        throw new Error("File size limit exceeded");
+    const size =
+        typeof data === "string" || data instanceof Blob
+            ? bytes(data)
+            : data.byteLength;
+    if (size > fileLimit) throw new Error("File size limit exceeded");
+    const value =
+        typeof data === "string" || data instanceof Blob
+            ? data
+            : new Blob([data]);
+    store.update((files) => {
+        if (value === files[call.path]) return files;
         const next = { ...files, [call.path]: value };
         const values = Object.values(next);
         if (

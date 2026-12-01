@@ -21,6 +21,8 @@
 	"flowCopy": "复制消息",
 	"flowCopyAnswer": "复制回复",
 	"flowCopyCode": "复制代码",
+	"fileDownloadMissing": "这条回复中的文件不可用。",
+	"fileDownloadFailed": "保存文件失败。",
 	"flowCopied": "已复制",
 	"flowBranch": "从此回复创建分支",
 	"flowBranched": "已分支到新对话",

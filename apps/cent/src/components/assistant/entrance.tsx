@@ -78,6 +78,11 @@ export default function AssistantButton() {
                 prompt: t("preset_question.analyze_ledger.prompt"),
             },
             {
+                id: "bill_receipt",
+                label: t("preset_question.bill_receipt.label"),
+                prompt: t("preset_question.bill_receipt.prompt"),
+            },
+            {
                 id: "monthly_budget",
                 label: t("preset_question.monthly_budget.label"),
                 prompt: t("preset_question.monthly_budget.prompt"),

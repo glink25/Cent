@@ -36,7 +36,7 @@ export function createPlaygroundTool(
         describe:
             "Execute JavaScript module code in a sandboxed worker. Supports getFile(index) for uploaded files in this conversation. " +
             "Also exposes an async `tools` object: call any other available tool as a function, e.g. `await tools.listSkills({})`. " +
-            "Use this to compute data and pass it directly to tools. In Chaty conversations, fs provides async list, read, write, replace, and remove for persistent text files. Return only the data the conversation needs.",
+            "Use this to compute data and pass it directly to tools. In Chaty conversations, fs provides async list, read, readBytes, write, and remove for persistent text and binary files. Read the playground skill to link to files in your reply. Return only the data the conversation needs.",
         argSchema: z.object({
             code: z
                 .string()
@@ -128,8 +128,8 @@ export function createPlaygroundTool(
 const fs = Object.freeze({
     list: () => fileCall("list"),
     read: (path, range) => fileCall("read", {path, range}),
-    write: (path, text) => fileCall("write", {path, text}),
-    replace: (path, oldText, newText) => fileCall("replace", {path, oldText, newText}),
+    readBytes: (path) => fileCall("readBytes", {path}),
+    write: (path, data) => fileCall("write", {path, data}),
     remove: (path) => fileCall("remove", {path})
 });
 `

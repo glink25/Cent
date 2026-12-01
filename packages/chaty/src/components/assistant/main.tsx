@@ -38,6 +38,7 @@ import {
     conversationTitle,
     hasCurrentResponse,
 } from "./conversation";
+import { downloadFile, fileFromReply } from "./file-download";
 import { useFollowLatest } from "./follow-latest";
 import { I18nProvider, useI18n } from "./i18n";
 import { decideEnter } from "./ime-enter";
@@ -927,6 +928,34 @@ function Content({ hideHeader }: { hideHeader?: boolean } = {}) {
                 chat.scope === (runtime.scope ?? null),
         ),
     );
+    useEffect(() => {
+        const reportFailure = () => toast.error(t("fileDownloadFailed"));
+        window.addEventListener("chaty:file-save-failed", reportFailure);
+        return () =>
+            window.removeEventListener("chaty:file-save-failed", reportFailure);
+    }, [t]);
+    const checkpoints = currentChat?.fileCheckpoints;
+    const saveFile = useCallback(
+        (messageId: string | undefined, path: string) => {
+            const file = fileFromReply(checkpoints, messageId, path);
+            if (!file) {
+                toast.error(t("fileDownloadMissing"));
+                return;
+            }
+            if (runtime.saveFile) {
+                void runtime
+                    .saveFile(file)
+                    .catch(() => toast.error(t("fileDownloadFailed")));
+                return;
+            }
+            try {
+                downloadFile(file);
+            } catch {
+                toast.error(t("fileDownloadFailed"));
+            }
+        },
+        [checkpoints, runtime.saveFile, t],
+    );
     const isPending = Boolean(currentChat?.pending);
     const hasMessages = Boolean(currentChat?.history.length);
     const hasPresets = Boolean(runtime.presetPrompts?.length);
@@ -1047,6 +1076,7 @@ function Content({ hideHeader }: { hideHeader?: boolean } = {}) {
                     {currentChat ? (
                         <ConversationTurns
                             history={currentChat.history}
+                            saveFile={saveFile}
                             approval={approval}
                             onBranch={handleBranch}
                             branchDisabled={isPending || !!approval}
