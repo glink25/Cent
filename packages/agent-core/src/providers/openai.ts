@@ -283,7 +283,8 @@ export const openAICompatibleAdapter: ProviderAdapter = {
                 function: {
                     name: t.name,
                     description: t.describe,
-                    parameters: toJsonSchema(t),
+                    // Object unions omit the root type in Zod's JSON Schema.
+                    parameters: { type: "object", ...toJsonSchema(t) },
                 },
             }));
             body.tool_choice = "auto";
