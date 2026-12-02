@@ -95,10 +95,13 @@ async function transform(file, ctx) {
      * 将带有货币符号和逗号的字符串转换为浮点数。
      * 它会移除所有非数字字符（除了小数点）。
      *
-     * @param {string} currencyString - 要转换的字符串，例如 "¥324.00" 或 "$1,234.56"。
+     * @param {string|number} currencyString - 金额数值或字符串，例如 "¥324.00" 或 "$1,234.56"。
      * @returns {number} 转换后的浮点数。
      */
     function convertCurrencyToNumber(currencyString) {
+        if (Number.isFinite(currencyString)) {
+            return currencyString;
+        }
         if (typeof currencyString !== "string") {
             // 处理非字符串输入，例如 null 或 undefined
             return NaN;
@@ -143,7 +146,7 @@ async function transform(file, ctx) {
     });
 
     const bills = [];
-    dataArray.slice(17).forEach((item) => {
+    dataArray.slice(17).forEach((item, index) => {
         const billType =
             item[4] === "收入"
                 ? "income"
@@ -154,12 +157,15 @@ async function transform(file, ctx) {
             // 忽略不计支出
             return;
         }
+        const amount = numberToAmount(convertCurrencyToNumber(item[5]));
+        if (!Number.isFinite(amount)) {
+            throw new Error(`第 ${index + 18} 行的金额无效`);
+        }
         const time = new Date(item[0]).getTime();
         const categoryId =
             getCategory(item[2]) ??
             (billType === "income" ? "other-income" : "other-expenses");
         const comment = [1, 2, 3].map((i) => `${item[i]}`).join(" ");
-        const amount = numberToAmount(convertCurrencyToNumber(item[5]));
         const bill = {
             id: `${item[8]}-wechat`,
             type: billType,
