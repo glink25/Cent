@@ -4,6 +4,7 @@ import type {
     History,
     ProviderRequestChunk,
     ReferenceResolver,
+    ToolAuthorizationRequest,
 } from "../assistant";
 import type {
     AIChatConfig,
@@ -13,6 +14,7 @@ import type {
     ReferenceDelivery,
     ReferenceDeliverySubscriber,
     ReferenceDraft,
+    RuntimeConfig,
 } from "./runtime";
 
 export type {
@@ -23,6 +25,7 @@ export type {
 export type AIChatToolDefinition = {
     /** Plain user-facing name; omitted from model tool definitions. */
     label?: string;
+    requiresAuthorization?: boolean;
     exposure?: { native: boolean; code: boolean };
     effect?: "read" | "write" | "ui";
     endsTurn?: boolean;
@@ -64,7 +67,10 @@ export type AIChatInitPayload = {
     bridgeVersion?: number;
     referenceSupport?: boolean;
     changeSupport?: boolean;
+    toolAuthorizationSupport?: boolean;
     extraPromptSupport?: boolean;
+    clipboardSupport?: boolean;
+    saveFileSupport?: boolean;
     writeBatchSupport?: boolean;
     referenceDraft?: ReferenceDraft;
     configs: AIChatConfig[];
@@ -86,6 +92,8 @@ export type HostRequestHandle = {
 };
 
 export type HostBridge = {
+    copyText?: RuntimeConfig["copyText"];
+    saveFile?: RuntimeConfig["saveFile"];
     zen?: <T>(
         operation: ZenOperation,
         params?: unknown,
@@ -122,6 +130,10 @@ export type HostBridge = {
         batchId?: string;
         signal?: AbortSignal;
     }) => Promise<unknown>;
+    toolAuthorization?: (
+        action: ToolAuthorizationAction,
+        signal?: AbortSignal,
+    ) => Promise<unknown>;
     resolveReferences?: ReferenceResolver;
     saveReferenceDraft?: (draft: ReferenceDraft) => void;
     subscribeReferenceDeliveries?: ReferenceDeliverySubscriber;
@@ -149,8 +161,28 @@ export type ChangeControl =
       }
     | { operation: "undo"; changeId: string };
 
+export type ToolAuthorizationAction =
+    | { operation: "prepare"; name: string; params: unknown }
+    | {
+          operation: "decide";
+          authorizationId: string;
+          approved: boolean;
+          remember: boolean;
+      };
+
+export type ToolAuthorizationProposal = {
+    kind: "toolAuthorization";
+    request: ToolAuthorizationRequest;
+};
+
 export type NativeBridgeMessage =
     | { id: string; type: "getInit" | "getExtraPrompt" }
+    | { id: string; type: "copyText"; payload: { text: string } }
+    | {
+          id: string;
+          type: "saveFile";
+          payload: { filename: string; mime: string; base64: string };
+      }
     | {
           id: string;
           type: "zen";
@@ -164,6 +196,11 @@ export type NativeBridgeMessage =
           id: string;
           type: "changeControl";
           payload: ChangeControl & { callId: string };
+      }
+    | {
+          id: string;
+          type: "toolAuthorization";
+          payload: ToolAuthorizationAction & { callId: string };
       }
     | { id: string; type: "referencesReady" }
     | {

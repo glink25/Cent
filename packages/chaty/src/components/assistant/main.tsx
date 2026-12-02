@@ -22,18 +22,26 @@ import { useShallow } from "zustand/react/shallow";
 import { shallow } from "zustand/shallow";
 import {
     type ApproveChange,
-    type ChangeProposal,
     type ChangeReceipt,
     type ConversationReference,
     createSession,
     type History,
+    type Message,
     type TurnResult,
 } from "../../assistant";
 import { showFilePicker } from "../file-picker";
 import { Button } from "../ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
-import { conversationTitle, hasCurrentResponse } from "./conversation";
+import { ClipboardContext } from "./clipboard";
+import {
+    branchConversation,
+    conversationTitle,
+    hasCurrentResponse,
+} from "./conversation";
+import { downloadFile, fileFromReply } from "./file-download";
+import { useFollowLatest } from "./follow-latest";
 import { I18nProvider, useI18n } from "./i18n";
+import { decideEnter } from "./ime-enter";
 import type { RuntimeConfig } from "./runtime";
 import {
     type Chat,
@@ -43,7 +51,7 @@ import {
 import { streamUpdates } from "./stream-updates";
 import { applyThemePreference } from "./theme";
 import { changeReceiptFrom } from "./turn-model";
-import { ConversationTurns } from "./turns";
+import { ConversationTurns, type PendingApproval } from "./turns";
 
 type Input = {
     text: string;
@@ -54,11 +62,7 @@ type Input = {
 
 type AssistantContext = {
     input: Input;
-    approval?: {
-        proposal: ChangeProposal;
-        call?: { id: string; name: string };
-        decide: (approved: boolean, remember?: boolean) => void;
-    };
+    approval?: PendingApproval;
     setInput: Dispatch<SetStateAction<Input>>;
     setChats: (updater: SetStateAction<Chat[]>) => void;
     currentChatId: Chat["id"] | undefined;
@@ -69,6 +73,7 @@ type AssistantContext = {
     canSend: boolean;
     send: (nextInput?: Input) => void;
     abortCurrentChat: () => void;
+    branchFromReply: (message: Message) => boolean;
     rerunToolCall: (messageIndex: number) => void;
 };
 
@@ -141,31 +146,46 @@ function Root({
     references?: ConversationReference[];
     onReferencesConsumed?: () => void;
 }) {
-    const [approval, setApproval] = useState<AssistantContext["approval"]>();
-    const approveChange = useCallback<ApproveChange>(
-        (proposal, signal, call) =>
-            new Promise((resolve) => {
+    const [approval, setApproval] = useState<PendingApproval>();
+    const pendingApproval = useRef<PendingApproval>(undefined);
+    const requestApproval = useCallback(
+        (
+            proposal: PendingApproval["proposal"],
+            signal?: AbortSignal,
+            call?: PendingApproval["call"],
+        ): ReturnType<ApproveChange> => {
+            if (signal?.aborted || pendingApproval.current)
+                return Promise.resolve({ approved: false });
+            return new Promise((resolve) => {
                 const decide = (approved: boolean, remember?: boolean) => {
+                    if (pendingApproval.current?.proposal.id !== proposal.id)
+                        return;
+                    pendingApproval.current = undefined;
                     clearTimeout(timeout);
                     signal?.removeEventListener("abort", cancel);
-                    setApproval((current) =>
-                        current?.proposal.id === proposal.id
-                            ? undefined
-                            : current,
-                    );
+                    setApproval(undefined);
                     resolve({ approved, remember });
                     void flushChatCheckpoints();
                 };
                 const cancel = () => decide(false);
                 const timeout = setTimeout(cancel, 120_000);
-                if (signal?.aborted) cancel();
-                else {
-                    signal?.addEventListener("abort", cancel, { once: true });
-                    setApproval({ proposal, decide, call });
-                }
-            }),
+                const request = { proposal, decide, call };
+                signal?.addEventListener("abort", cancel, { once: true });
+                pendingApproval.current = request;
+                setApproval(request);
+            });
+        },
         [],
     );
+    useEffect(() => {
+        const dismiss = () => {
+            const request = pendingApproval.current;
+            if (request && "scope" in request.proposal) request.decide(false);
+        };
+        window.addEventListener("chaty:assistant-hidden", dismiss);
+        return () =>
+            window.removeEventListener("chaty:assistant-hidden", dismiss);
+    }, []);
     const [input, setInput] = useState<Input>(() => ({
         ...EMPTY_INPUT,
         text: runtime.referenceDraft?.text ?? "",
@@ -281,13 +301,20 @@ function Root({
         [scope, setAllChats],
     );
 
-    useEffect(() => applyThemePreference(runtime.theme), [runtime.theme]);
+    useEffect(
+        () =>
+            runtime.hostManagedTheme
+                ? undefined
+                : applyThemePreference(runtime.theme),
+        [runtime.theme, runtime.hostManagedTheme],
+    );
 
     useEffect(() => {
         return () => {
             for (const request of activeRequestsRef.current) {
                 request.abort();
             }
+            pendingApproval.current?.decide(false);
         };
     }, []);
 
@@ -313,10 +340,15 @@ function Root({
 
     // updater 形式便于在「新建会话」与「更新流式历史 / pending 状态」间复用。
     const updateChat = useCallback(
-        (chatId: string, updater: (prev: Chat, exist: boolean) => Chat) => {
+        (
+            chatId: string,
+            updater: (prev: Chat, exist: boolean) => Chat,
+            create = false,
+        ) => {
             setChats((prev) => {
                 const index = prev.findIndex((chat) => chat.id === chatId);
                 if (index === -1) {
+                    if (!create) return prev;
                     return [
                         ...prev,
                         updater({ id: chatId, scope, history: [] }, false),
@@ -349,17 +381,48 @@ function Root({
                 scope,
                 history: [],
             };
+            const review: typeof requestApproval = (proposal, signal, call) => {
+                updates.flush();
+                void flushChatCheckpoints();
+                setCurrentChatId(prevChat.id);
+                return requestApproval(proposal, signal, call);
+            };
             const session = createSession({
                 history: prevChat.history,
                 contextState: prevChat.contextState,
                 ...runtime,
                 configId: selectedConfigId,
-                approveChange: (proposal, signal, call) => {
-                    updates.flush();
-                    void flushChatCheckpoints();
-                    setCurrentChatId(prevChat.id);
-                    return approveChange(proposal, signal, call);
+                playgroundFiles: {
+                    read: () => {
+                        const chat = useAssistantChatStore
+                            .getState()
+                            .chats.find(
+                                (item) =>
+                                    item.id === prevChat.id &&
+                                    item.scope === scope,
+                            );
+                        if (!chat?.pending)
+                            throw new Error("Conversation is closed");
+                        return chat.files ?? {};
+                    },
+                    update: (apply) => {
+                        setChats((chats) => {
+                            const chat = chats.find(
+                                (item) => item.id === prevChat.id,
+                            );
+                            if (!chat?.pending)
+                                throw new Error("Conversation is closed");
+                            const files = apply(chat.files ?? {});
+                            return files === chat.files
+                                ? chats
+                                : chats.map((item) =>
+                                      item === chat ? { ...chat, files } : item,
+                                  );
+                        });
+                    },
                 },
+                authorizeTool: review,
+                approveChange: review,
             });
             sendingRef.current = true;
             setInput(payload);
@@ -370,6 +433,7 @@ function Root({
             const yieldIfBusy = streamBudget();
             const updates = streamUpdates<TurnResult>((chunk) => {
                 updateChat(prevChat.id, (prev) => {
+                    if (!prev.pending) return prev;
                     const history = accepted
                         ? normalizeHistory(chunk.history, prev.history)
                         : prev.history;
@@ -385,9 +449,19 @@ function Root({
                         source: chunk,
                         target: history,
                     });
+                    const reply =
+                        chunk.status === "completed" ? message : undefined;
+                    const fileCheckpoints =
+                        reply?.id && prev.files
+                            ? {
+                                  ...prev.fileCheckpoints,
+                                  [reply.id]: prev.files,
+                              }
+                            : prev.fileCheckpoints;
                     return {
                         ...prev,
                         history,
+                        fileCheckpoints,
                         activeTool: chunk.activeTool,
                         activity: chunk.activity,
                         contextState: chunk.contextState,
@@ -470,20 +544,24 @@ function Root({
             };
             activeRequestsRef.current.add(request);
             try {
-                updateChat(prevChat.id, (prev, exist) => {
-                    if (!exist) {
-                        Promise.resolve().then(() =>
-                            setCurrentChatId(prevChat.id),
-                        );
-                    }
-                    return {
-                        ...prev,
-                        pending: true,
-                        awaitingResponse: true,
-                        turnStartedAt: turnStarted,
-                        abortController: request,
-                    };
-                });
+                updateChat(
+                    prevChat.id,
+                    (prev, exist) => {
+                        if (!exist) {
+                            Promise.resolve().then(() =>
+                                setCurrentChatId(prevChat.id),
+                            );
+                        }
+                        return {
+                            ...prev,
+                            pending: true,
+                            awaitingResponse: true,
+                            turnStartedAt: turnStarted,
+                            abortController: request,
+                        };
+                    },
+                    true,
+                );
 
                 const stream = await request;
                 for await (const chunk of stream) {
@@ -555,7 +633,8 @@ function Root({
             scope,
             selectedConfigId,
             updateChat,
-            approveChange,
+            setChats,
+            requestApproval,
         ],
     );
 
@@ -566,6 +645,20 @@ function Root({
         const chat = readCurrentChat();
         chat?.abortController?.abort();
     }, [currentChatId, readCurrentChat]);
+
+    const branchFromReply = useCallback(
+        (message: Message) => {
+            if (approval) return false;
+            const source = readCurrentChat();
+            if (!source) return false;
+            const branch = branchConversation(source, message, createChatId());
+            if (!branch) return false;
+            setChats((chats) => [...chats, branch]);
+            setCurrentChatId(branch.id);
+            return true;
+        },
+        [approval, readCurrentChat, setChats],
+    );
 
     const rerunToolCall = useCallback(
         async (messageIndex: number) => {
@@ -603,6 +696,7 @@ function Root({
             canSend,
             send,
             abortCurrentChat,
+            branchFromReply,
             rerunToolCall,
         }),
         [
@@ -616,6 +710,7 @@ function Root({
             canSend,
             send,
             abortCurrentChat,
+            branchFromReply,
             rerunToolCall,
         ],
     );
@@ -625,9 +720,11 @@ function Root({
     // 背景与尺寸由 Content 自身承载。
     return (
         <I18nProvider locale={runtime.locale}>
-            <AssistantContext.Provider value={ctx}>
-                {children}
-            </AssistantContext.Provider>
+            <ClipboardContext.Provider value={runtime.copyText}>
+                <AssistantContext.Provider value={ctx}>
+                    {children}
+                </AssistantContext.Provider>
+            </ClipboardContext.Provider>
         </I18nProvider>
     );
 }
@@ -653,7 +750,7 @@ function ModelSwitcher() {
                 <button
                     type="button"
                     title={label}
-                    className="inline-flex h-8 max-w-[160px] cursor-pointer items-center gap-1 rounded-full px-2 text-xs text-foreground/70 hover:bg-muted hover:text-foreground"
+                    className="inline-flex h-8 max-w-full cursor-pointer items-center gap-1 rounded-full px-2 text-xs text-foreground/70 hover:bg-muted hover:text-foreground"
                 >
                     <span className="truncate">{label}</span>
                     <i className="icon-[mdi--unfold-more-horizontal] size-3.5 flex-shrink-0 opacity-70"></i>
@@ -699,10 +796,21 @@ const Actions = memo(function Actions() {
             Object.fromEntries(
                 state.chats
                     .filter((chat) => chat.scope === (runtime.scope ?? null))
-                    .map((chat) => [
-                        chat.id,
-                        conversationTitle(chat.history, t("newChat")),
-                    ]),
+                    .map((chat) => {
+                        const title = conversationTitle(
+                            chat.history,
+                            t("newChat"),
+                        );
+                        return [
+                            chat.id,
+                            chat.isBranch
+                                ? t("branchChatTitle").replace(
+                                      "{{title}}",
+                                      () => title,
+                                  )
+                                : title,
+                        ];
+                    }),
             ),
         ),
     );
@@ -765,6 +873,13 @@ const Actions = memo(function Actions() {
                                         onClick={(event) => {
                                             event.preventDefault();
                                             event.stopPropagation();
+                                            useAssistantChatStore
+                                                .getState()
+                                                .chats.find(
+                                                    (item) =>
+                                                        item.id === chat.id,
+                                                )
+                                                ?.abortController?.abort();
                                             setChats((prev) =>
                                                 prev.filter(
                                                     (item) =>
@@ -791,9 +906,21 @@ const Actions = memo(function Actions() {
 });
 
 function Content({ hideHeader }: { hideHeader?: boolean } = {}) {
-    const { approval, send, setChats, currentChatId, runtime } =
-        useAssistantContext();
+    const {
+        approval,
+        send,
+        setChats,
+        currentChatId,
+        runtime,
+        branchFromReply,
+    } = useAssistantContext();
     const { t } = useI18n();
+    const handleBranch = useCallback(
+        (message: Message) => {
+            if (branchFromReply(message)) toast.success(t("flowBranched"));
+        },
+        [branchFromReply, t],
+    );
     const currentChat = useAssistantChatStore((state) =>
         state.chats.find(
             (chat) =>
@@ -801,7 +928,43 @@ function Content({ hideHeader }: { hideHeader?: boolean } = {}) {
                 chat.scope === (runtime.scope ?? null),
         ),
     );
+    useEffect(() => {
+        const reportFailure = () => toast.error(t("fileDownloadFailed"));
+        window.addEventListener("chaty:file-save-failed", reportFailure);
+        return () =>
+            window.removeEventListener("chaty:file-save-failed", reportFailure);
+    }, [t]);
+    const checkpoints = currentChat?.fileCheckpoints;
+    const saveFile = useCallback(
+        (messageId: string | undefined, path: string) => {
+            const file = fileFromReply(checkpoints, messageId, path);
+            if (!file) {
+                toast.error(t("fileDownloadMissing"));
+                return;
+            }
+            if (runtime.saveFile) {
+                void runtime
+                    .saveFile(file)
+                    .catch(() => toast.error(t("fileDownloadFailed")));
+                return;
+            }
+            try {
+                downloadFile(file);
+            } catch {
+                toast.error(t("fileDownloadFailed"));
+            }
+        },
+        [checkpoints, runtime.saveFile, t],
+    );
     const isPending = Boolean(currentChat?.pending);
+    const hasMessages = Boolean(currentChat?.history.length);
+    const hasPresets = Boolean(runtime.presetPrompts?.length);
+    const fadeAtPresets = hasMessages && hasPresets;
+    const transcriptSpacing = fadeAtPresets
+        ? "-mb-[calc(var(--chaty-preset-height)+var(--chaty-composer-top))] pb-(--chaty-preset-height)"
+        : hasMessages
+          ? "pb-12"
+          : "pb-2";
     const undo = useCallback(
         async (receipt: ChangeReceipt) => {
             try {
@@ -860,39 +1023,10 @@ function Content({ hideHeader }: { hideHeader?: boolean } = {}) {
         },
         [runtime.undoChange, currentChatId, setChats],
     );
-    const messagesContainerRef = useRef<HTMLDivElement>(null);
-    const messagesContentRef = useRef<HTMLDivElement>(null);
-    const followLatest = useRef(true);
-    const [showLatest, setShowLatest] = useState(false);
+    const { containerRef, contentRef, onScroll, resumeFollowing, showLatest } =
+        useFollowLatest(currentChatId, currentChat);
     const sendRef = useRef(send);
     sendRef.current = send;
-
-    useLayoutEffect(() => {
-        followLatest.current = true;
-        setShowLatest(false);
-        if (!currentChatId) return;
-        const element = messagesContainerRef.current;
-        const content = messagesContentRef.current;
-        if (!element || !content) return;
-        let frame: number | undefined;
-        let lastHeight = -1;
-        const observer = new ResizeObserver(() => {
-            if (frame !== undefined) return;
-            frame = requestAnimationFrame(() => {
-                frame = undefined;
-                const height = content.getBoundingClientRect().height;
-                if (height === lastHeight) return;
-                lastHeight = height;
-                if (followLatest.current)
-                    element.scrollTop = element.scrollHeight;
-            });
-        });
-        observer.observe(content);
-        return () => {
-            observer.disconnect();
-            if (frame !== undefined) cancelAnimationFrame(frame);
-        };
-    }, [currentChatId]);
 
     useLayoutEffect(() => {
         if (!currentChat?.history.length) return;
@@ -921,7 +1055,7 @@ function Content({ hideHeader }: { hideHeader?: boolean } = {}) {
     }, [currentChat?.history]);
 
     return (
-        <div className="chaty-root isolate w-full h-full min-h-0 flex-1 flex flex-col overflow-hidden relative bg-background text-foreground">
+        <div className="chaty-root isolate w-full h-full min-h-0 flex-1 flex flex-col overflow-hidden relative bg-background text-foreground [--chaty-composer-top:0.75rem] [--chaty-preset-height:2rem]">
             {!hideHeader && (
                 <header className="relative z-10 shrink-0 flex justify-center items-center py-2 h-12 bg-background">
                     <div>{runtime.title ?? t("appTitle")}</div>
@@ -931,23 +1065,21 @@ function Content({ hideHeader }: { hideHeader?: boolean } = {}) {
                 </header>
             )}
             <div
-                ref={messagesContainerRef}
-                onScroll={(event) => {
-                    const el = event.currentTarget;
-                    followLatest.current =
-                        el.scrollHeight - el.scrollTop - el.clientHeight < 100;
-                    setShowLatest(!followLatest.current);
-                }}
-                className="w-full flex-1 flex flex-col gap-4 overflow-y-auto px-2 py-2 min-h-0 text-sm"
+                ref={containerRef}
+                onScroll={onScroll}
+                className={`w-full flex-1 flex flex-col gap-4 overflow-y-auto overscroll-y-contain scroll-auto [overflow-anchor:none] px-2 pt-2 min-h-0 text-sm ${transcriptSpacing}`}
             >
                 <div
-                    ref={messagesContentRef}
-                    className="flex min-w-0 flex-col gap-4 min-h-full"
+                    ref={contentRef}
+                    className="flex min-w-0 shrink-0 flex-col gap-4 min-h-full"
                 >
                     {currentChat ? (
                         <ConversationTurns
                             history={currentChat.history}
+                            saveFile={saveFile}
                             approval={approval}
+                            onBranch={handleBranch}
+                            branchDisabled={isPending || !!approval}
                             undo={undo}
                             undoDisabled={isPending}
                             contextEvents={
@@ -984,35 +1116,38 @@ function Content({ hideHeader }: { hideHeader?: boolean } = {}) {
                     )}
                 </div>
             </div>
-            {showLatest && (
-                <div className="relative h-0 z-10">
+            <div className="pointer-events-none relative z-10 h-0 shrink-0">
+                {hasMessages && !fadeAtPresets && (
+                    <div
+                        aria-hidden="true"
+                        className="absolute inset-x-0 bottom-0 h-12 bg-linear-to-b from-transparent via-background/65 to-background"
+                    />
+                )}
+                {showLatest && (
                     <button
                         type="button"
                         aria-label={t("flowLatest")}
                         title={t("flowLatest")}
-                        className="absolute bottom-3 left-1/2 -translate-x-1/2 grid size-9 place-items-center rounded-full border bg-background shadow"
-                        onClick={() => {
-                            followLatest.current = true;
-                            setShowLatest(false);
-                            messagesContainerRef.current?.scrollTo({
-                                top: messagesContainerRef.current.scrollHeight,
-                                behavior: "smooth",
-                            });
-                        }}
+                        className="pointer-events-auto absolute bottom-3 left-1/2 -translate-x-1/2 grid size-9 place-items-center rounded-full border bg-background shadow"
+                        onClick={resumeFollowing}
                     >
                         <i
                             aria-hidden="true"
                             className="icon-[mdi--arrow-down] size-5"
                         />
                     </button>
-                </div>
-            )}
-            <Composer />
+                )}
+            </div>
+            <Composer fadeAtPresets={fadeAtPresets} />
         </div>
     );
 }
 
-const Composer = memo(function Composer() {
+const Composer = memo(function Composer({
+    fadeAtPresets,
+}: {
+    fadeAtPresets: boolean;
+}) {
     const {
         runtime,
         input,
@@ -1041,10 +1176,38 @@ const Composer = memo(function Composer() {
     );
     const sendRef = useRef(send);
     sendRef.current = send;
+    const composingRef = useRef(false);
+    const suppressEnterRef = useRef(false);
+    const suppressEnterTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+        null,
+    );
+    const armSuppressEnter = useCallback(() => {
+        suppressEnterRef.current = true;
+        if (suppressEnterTimerRef.current !== null) {
+            clearTimeout(suppressEnterTimerRef.current);
+        }
+        suppressEnterTimerRef.current = setTimeout(() => {
+            suppressEnterRef.current = false;
+            suppressEnterTimerRef.current = null;
+        }, 0);
+    }, []);
+    useEffect(() => {
+        return () => {
+            if (suppressEnterTimerRef.current !== null) {
+                clearTimeout(suppressEnterTimerRef.current);
+            }
+        };
+    }, []);
     return (
-        <div className="w-full shrink-0 px-2 py-3 flex flex-col gap-2">
+        <div className="pointer-events-none relative w-full shrink-0 px-2 pt-(--chaty-composer-top) pb-3 flex flex-col gap-2">
+            {fadeAtPresets && (
+                <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-x-0 top-[calc(var(--chaty-composer-top)-0.5rem)] h-[calc(var(--chaty-preset-height)+0.5rem)] bg-linear-to-b from-transparent via-background/65 to-background"
+                />
+            )}
             {runtime.presetPrompts?.length ? (
-                <div className="w-full flex overflow-x-auto scrollbar-hidden gap-2">
+                <div className="pointer-events-auto relative flex h-(--chaty-preset-height) w-full items-start gap-2 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                     {runtime.presetPrompts.map((presetPrompt) => (
                         <button
                             key={presetPrompt.id}
@@ -1062,14 +1225,14 @@ const Composer = memo(function Composer() {
                                     sendRef.current(nextInput);
                                 }
                             }}
-                            className="rounded-full border shadow py-1 px-2 text-xs hover:bg-muted cursor-pointer bg-background flex-shrink-0"
+                            className="rounded-full border shadow py-1 px-2 text-xs whitespace-nowrap hover:bg-muted cursor-pointer bg-background flex-shrink-0"
                         >
                             {presetPrompt.label}
                         </button>
                     ))}
                 </div>
             ) : null}
-            <div className="rounded-2xl w-full border shadow p-1 flex flex-col gap-2 bg-background">
+            <div className="pointer-events-auto rounded-2xl w-full border shadow p-1 flex flex-col gap-2 bg-background">
                 {!!input.references?.length && (
                     <div className="flex gap-2 px-2 overflow-x-auto">
                         {input.references.map((ref) => (
@@ -1142,16 +1305,40 @@ const Composer = memo(function Composer() {
                             text: event.target.value,
                         }));
                     }}
+                    onCompositionStart={() => {
+                        composingRef.current = true;
+                    }}
+                    onCompositionEnd={() => {
+                        composingRef.current = false;
+                        armSuppressEnter();
+                    }}
                     onKeyDown={(event) => {
-                        if (event.nativeEvent.isComposing) {
+                        const decision = decideEnter({
+                            key: event.key,
+                            shiftKey: event.shiftKey,
+                            metaKey: event.metaKey,
+                            ctrlKey: event.ctrlKey,
+                            keyCode: event.nativeEvent.keyCode,
+                            isComposing: event.nativeEvent.isComposing,
+                            composing: composingRef.current,
+                            suppressEnter: suppressEnterRef.current,
+                        });
+                        if (decision === "ignore") {
+                            if (event.key === "Enter") {
+                                armSuppressEnter();
+                            }
                             return;
                         }
-                        if (
-                            event.key === "Enter" &&
-                            !event.shiftKey &&
-                            !event.metaKey &&
-                            !event.ctrlKey
-                        ) {
+                        if (decision === "suppress") {
+                            event.preventDefault();
+                            suppressEnterRef.current = false;
+                            if (suppressEnterTimerRef.current !== null) {
+                                clearTimeout(suppressEnterTimerRef.current);
+                                suppressEnterTimerRef.current = null;
+                            }
+                            return;
+                        }
+                        if (decision === "send") {
                             event.preventDefault();
                             if (canSend) {
                                 send();
@@ -1160,12 +1347,12 @@ const Composer = memo(function Composer() {
                     }}
                     className="w-full h-10 p-2 resize-none !outline-none text-sm bg-transparent"
                 />
-                <div className="flex justify-between items-center">
-                    <div className="flex min-w-0 items-center gap-1">
+                <div className="flex justify-between items-center gap-2">
+                    <div className="flex min-w-0 flex-1 items-center gap-1">
                         <Button
                             variant="ghost"
                             disabled={isPending}
-                            className="rounded-full p-0 w-8 h-8"
+                            className="size-8 shrink-0 rounded-full p-0"
                             onClick={async () => {
                                 if (input.assets.length >= 3) {
                                     toast.error(t("uploadLimit"));
@@ -1186,37 +1373,34 @@ const Composer = memo(function Composer() {
                         >
                             <i className="icon-[mdi--plus] size-5"></i>
                         </Button>
-                        <fieldset disabled={isPending} className="min-w-0">
+                        <fieldset
+                            disabled={isPending}
+                            className="min-w-0 max-w-40"
+                        >
                             <ModelSwitcher />
                         </fieldset>
                     </div>
-                    {isPending ? (
-                        <Button
-                            variant="ghost"
-                            className="rounded-full p-0 w-8 h-8 bg-foreground/10"
-                            onClick={abortCurrentChat}
-                            aria-busy={awaitingResponse}
-                            aria-label={t("stopResponse")}
-                        >
-                            <i
-                                className={
-                                    !awaitingResponse
-                                        ? "icon-[mdi--stop] size-4"
-                                        : "icon-[mdi--loading] size-4 animate-spin"
-                                }
-                            ></i>
-                        </Button>
-                    ) : (
-                        <Button
-                            variant="ghost"
-                            className="rounded-full p-0 w-8 h-8 bg-foreground/10 hover:bg-foreground/40"
-                            disabled={!canSend}
-                            onClick={() => send()}
-                            aria-label={t("sendMessage")}
-                        >
-                            <i className="icon-[mdi--send] size-4"></i>
-                        </Button>
-                    )}
+                    <Button
+                        variant="ghost"
+                        className={`size-8 shrink-0 rounded-full p-0 bg-foreground/10 ${isPending ? "" : "hover:bg-foreground/40"}`}
+                        disabled={!isPending && !canSend}
+                        onClick={isPending ? abortCurrentChat : () => send()}
+                        aria-busy={isPending ? awaitingResponse : undefined}
+                        aria-label={t(
+                            isPending ? "stopResponse" : "sendMessage",
+                        )}
+                    >
+                        <i
+                            aria-hidden="true"
+                            className={
+                                !isPending
+                                    ? "icon-[mdi--send] size-4"
+                                    : awaitingResponse
+                                      ? "icon-[mdi--loading] size-4 animate-spin"
+                                      : "icon-[mdi--stop] size-4"
+                            }
+                        />
+                    </Button>
                 </div>
             </div>
         </div>

@@ -2,6 +2,7 @@ export type ChangeProposal = {
     id: string;
     title: string;
     canRemember?: boolean;
+    rememberLabel?: string;
     diffs: { target: string; before?: unknown; after?: unknown }[];
 };
 
@@ -22,6 +23,26 @@ export type ChangeReceipt = {
 
 export type ApproveChange = (
     proposal: ChangeProposal,
+    signal?: AbortSignal,
+    call?: { id: string; name: string },
+) => Promise<{ approved: boolean; remember?: boolean }>;
+
+export type ToolAuthorizationRequest = {
+    id: string;
+    scope: { type: "website"; origin: string };
+    details: {
+        url: string;
+        method: string;
+        contentType?: string;
+        headerNames?: string[];
+        body?: string;
+    };
+    canRemember: boolean;
+    rememberLabel?: string;
+};
+
+export type AuthorizeTool = (
+    request: ToolAuthorizationRequest,
     signal?: AbortSignal,
     call?: { id: string; name: string },
 ) => Promise<{ approved: boolean; remember?: boolean }>;
@@ -228,7 +249,9 @@ export type ToolPromptDefinition = string;
 export type ToolExposure = { code: boolean; native: boolean };
 
 export type ToolContext = {
+    playgroundFiles?: import("../playground/files").PlaygroundFileStore;
     approveChange?: ApproveChange;
+    authorizeTool?: AuthorizeTool;
     source?: "webmcp";
     resources?: Map<string, unknown>;
     signal?: AbortSignal;

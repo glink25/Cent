@@ -153,6 +153,46 @@ function createNativeBridge(transport: NativeTransport): HostBridge {
             );
             if (init.bridgeVersion !== AGENT_BRIDGE_VERSION)
                 throw new Error("Incompatible native agent bridge");
+            host.copyText = init.clipboardSupport
+                ? (text) =>
+                      nativePromise<void>(transport, (id) => ({
+                          id,
+                          type: "copyText",
+                          payload: { text },
+                      }))
+                : undefined;
+            host.saveFile = init.saveFileSupport
+                ? async (file) => {
+                      const base64 = await new Promise<string>(
+                          (resolve, reject) => {
+                              const reader = new FileReader();
+                              reader.onload = () =>
+                                  resolve(
+                                      String(reader.result).split(",", 2)[1] ??
+                                          "",
+                                  );
+                              reader.onerror = () => reject(reader.error);
+                              reader.readAsDataURL(
+                                  new Blob([file], {
+                                      type: "application/octet-stream",
+                                  }),
+                              );
+                          },
+                      );
+                      return nativePromise<"saved" | "cancelled">(
+                          transport,
+                          (id) => ({
+                              id,
+                              type: "saveFile",
+                              payload: {
+                                  filename: file.name,
+                                  mime: file.type,
+                                  base64,
+                              },
+                          }),
+                      );
+                  }
+                : undefined;
             if (init.extraPromptSupport) {
                 host.getExtraPrompt = () =>
                     nativePromise<string>(transport, (id) => ({
@@ -160,6 +200,39 @@ function createNativeBridge(transport: NativeTransport): HostBridge {
                         type: "getExtraPrompt",
                     }));
             }
+            host.toolAuthorization = init.toolAuthorizationSupport
+                ? (action, signal) => {
+                      const callId = createRequestId();
+                      const hidden = new AbortController();
+                      const cancel = () => hidden.abort();
+                      const combined = signal
+                          ? AbortSignal.any([signal, hidden.signal])
+                          : hidden.signal;
+                      return (async () => {
+                          window.addEventListener(
+                              "chaty:assistant-hidden",
+                              cancel,
+                          );
+                          try {
+                              return await cancelableNativePromise(
+                                  transport,
+                                  callId,
+                                  (id) => ({
+                                      id,
+                                      type: "toolAuthorization",
+                                      payload: { ...action, callId },
+                                  }),
+                                  combined,
+                              );
+                          } finally {
+                              window.removeEventListener(
+                                  "chaty:assistant-hidden",
+                                  cancel,
+                              );
+                          }
+                      })();
+                  }
+                : undefined;
             if (init.changeSupport) {
                 host.changeControl = (decision, signal) => {
                     const callId = createRequestId();
