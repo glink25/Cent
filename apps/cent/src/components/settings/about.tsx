@@ -1,6 +1,6 @@
-import { AppDownloadIcons, CENT_OFFICIAL_URL } from "@/components/app-download";
+import { AppDownloadIcons } from "@/components/app-download";
 import PopupLayout from "@/layouts/popup-layout";
-import { useIntl } from "@/locale";
+import { useIntl, useLocale } from "@/locale";
 import { isMeasurementEnabled } from "@/measurement";
 
 import createConfirmProvider from "../confirm";
@@ -10,6 +10,11 @@ import Version from "./version";
 
 function Form({ onCancel }: { onCancel?: () => void }) {
     const t = useIntl();
+    const { locale } = useLocale();
+    const site =
+        locale === "en"
+            ? "https://www.linkai.work/en"
+            : "https://www.linkai.work";
 
     return (
         <PopupLayout
@@ -55,7 +60,7 @@ function Form({ onCancel }: { onCancel?: () => void }) {
                 <a
                     className="w-full min-h-10 pb-2 flex justify-between items-center px-4"
                     target="_blank"
-                    href={CENT_OFFICIAL_URL}
+                    href={`${site}/cent`}
                     rel="noopener"
                 >
                     <div className="flex items-center gap-2">
@@ -77,6 +82,18 @@ function Form({ onCancel }: { onCancel?: () => void }) {
                         <div className="text-sm">Github</div>
                     </div>
                     <i className="icon-[mdi--arrow-top-right]"></i>
+                </a>
+                <a
+                    className="w-full min-h-10 pb-2 flex justify-between items-center px-4 text-sm"
+                    target="_blank"
+                    href={site}
+                    rel="noopener"
+                >
+                    Link AI
+                    <i
+                        className="icon-[mdi--arrow-top-right]"
+                        aria-hidden="true"
+                    ></i>
                 </a>
                 <SponsorAboutItem />
                 <div className="w-full flex flex-col items-center gap-3 px-4 pb-4">
