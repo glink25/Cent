@@ -1,4 +1,4 @@
-import { AppDownloadIcons } from "@/components/app-download";
+import { AppDownloadIcons, CENT_OFFICIAL_URL } from "@/components/app-download";
 import PopupLayout from "@/layouts/popup-layout";
 import { useIntl } from "@/locale";
 import { isMeasurementEnabled } from "@/measurement";
@@ -49,6 +49,20 @@ function Form({ onCancel }: { onCancel?: () => void }) {
                     <div className="flex items-center gap-2">
                         <i className="icon-[mdi--rss-box] size-5"></i>
                         <div className="text-sm">{t("blog")}</div>
+                    </div>
+                    <i className="icon-[mdi--arrow-top-right]"></i>
+                </a>
+                <a
+                    className="w-full min-h-10 pb-2 flex justify-between items-center px-4"
+                    target="_blank"
+                    href={CENT_OFFICIAL_URL}
+                    rel="noopener"
+                >
+                    <div className="flex items-center gap-2">
+                        <i className="icon-[mdi--web] size-5"></i>
+                        <div className="text-sm">
+                            {t("cent-official-website")}
+                        </div>
                     </div>
                     <i className="icon-[mdi--arrow-top-right]"></i>
                 </a>
