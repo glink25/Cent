@@ -6,6 +6,7 @@ import { useShallow } from "zustand/shallow";
 import { useIntl } from "@/locale";
 import { useGuideStore } from "@/store/guide";
 import { useLedgerStore } from "@/store/ledger";
+import { CENT_OFFICIAL_URL } from "../app-download";
 import { showBudget } from "../budget";
 import { showCurrencyList } from "../currency";
 
@@ -15,16 +16,11 @@ export type PromotionItem = {
 };
 
 // 只有第一条会展示
-const WhatsNew: (PromotionItem & { action?: () => void })[] = [
+const WhatsNew: (PromotionItem & { action?: () => void; href?: string })[] = [
     {
-        id: "cent-app-published",
+        id: "cent-app-published-official",
         label: "cent-app-published",
-        action: () => {
-            window.open(
-                "https://glink25.github.io/post/Cent-%E5%8E%9F%E7%94%9FApp%E6%AD%A3%E5%BC%8F%E4%B8%8A%E7%BA%BF/",
-                "_blank",
-            );
-        },
+        href: CENT_OFFICIAL_URL,
     },
     {
         id: "zen-mode-released",
@@ -105,7 +101,7 @@ const BudgetPromotionItem = {
     },
 };
 
-const AllPromotions = [BudgetPromotionItem, ...WhatsNew];
+const AllPromotions: typeof WhatsNew = [BudgetPromotionItem, ...WhatsNew];
 
 export const afterAddBillPromotion = async () => {
     const isClosed = useGuideStore
@@ -184,13 +180,26 @@ export function Promotion() {
                             }, 1000);
                         }}
                     >
-                        <div
-                            className="text-sm"
-                            dangerouslySetInnerHTML={{ __html: t(item.label) }}
-                        ></div>
+                        {item.href ? (
+                            <a
+                                className="text-sm after:absolute after:inset-0"
+                                href={item.href}
+                                target="_blank"
+                                rel="noopener"
+                            >
+                                {t(item.label)}
+                            </a>
+                        ) : (
+                            <div
+                                className="text-sm"
+                                dangerouslySetInnerHTML={{
+                                    __html: t(item.label),
+                                }}
+                            ></div>
+                        )}
                         <button
                             type="button"
-                            className="absolute top-1 right-1 cursor-pointer flex w-4 h-4"
+                            className="absolute z-10 top-1 right-1 cursor-pointer flex w-4 h-4"
                             onClick={(e) => {
                                 closePromotion(item.id);
                                 e.preventDefault();

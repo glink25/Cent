@@ -12,6 +12,8 @@
 Cent 是一个 **完全免费、开源的多人协作记账 Web App**，  
 可通过 **GitHub/Gitee、WebDAV 或 S3 兼容存储** 跨平台同步，也支持本地离线记账。
 
+🌐 **[了解Cent](https://www.linkai.work/cent)**
+
 🔗 **在线体验**：[https://cent.linkai.work](https://cent.linkai.work)  
 💾 **开源仓库**：[https://github.com/glink25/Cent](https://github.com/glink25/Cent)  
 📖 **博客**：[https://glink25.github.io/tag/Cent/](https://glink25.github.io/tag/Cent/)  

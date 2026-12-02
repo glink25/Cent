@@ -1,12 +1,9 @@
 import { useMediaQuery } from "@/hooks/use-media-query";
-import { useIntl } from "@/locale";
+import { useIntl, useLocale } from "@/locale";
 import { cn } from "@/utils";
 
-export const IOS_APP_STORE_URL =
-    "https://apps.apple.com/us/app/cent-%E9%87%8D%E6%96%B0%E5%AE%9A%E4%B9%89%E8%AE%B0%E8%B4%A6/id6764264950";
-
-export const ANDROID_PLAY_STORE_URL =
-    "https://play.google.com/store/apps/details?id=com.glink25.dailycent";
+export const CENT_OFFICIAL_URL = "https://www.linkai.work/cent";
+const centOfficialEnglishUrl = "https://www.linkai.work/en/cent";
 
 const defaultButtonClassName =
     "inline-flex size-8 items-center justify-center rounded-full bg-white/5 text-white/80 transition-colors hover:border-white/50 hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white/60";
@@ -73,6 +70,9 @@ export function AppDownloadIcons({
     platforms = ["ios", "android"],
 }: AppDownloadIconsProps) {
     const t = useIntl();
+    const { locale } = useLocale();
+    const officialUrl =
+        locale === "en" ? centOfficialEnglishUrl : CENT_OFFICIAL_URL;
     const resolvedButtonClassName =
         buttonClassName ??
         (variant === "about" ? aboutButtonClassName : defaultButtonClassName);
@@ -90,7 +90,7 @@ export function AppDownloadIcons({
                 <a
                     className={resolvedButtonClassName}
                     target="_blank"
-                    href={IOS_APP_STORE_URL}
+                    href={`${officialUrl}?platform=ios&from=web-${variant}`}
                     rel="noopener noreferrer"
                     aria-label={t("download-ios-app")}
                 >
@@ -105,7 +105,7 @@ export function AppDownloadIcons({
                 <a
                     className={resolvedButtonClassName}
                     target="_blank"
-                    href={ANDROID_PLAY_STORE_URL}
+                    href={`${officialUrl}?platform=android&from=web-${variant}`}
                     rel="noopener noreferrer"
                     aria-label={t("download-android-app")}
                 >

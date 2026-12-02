@@ -12,6 +12,8 @@
 Cent is a **completely free, open-source, collaborative accounting Web App**,  
 with cross-platform sync via **GitHub/Gitee, WebDAV, or S3-compatible storage** and support for local offline ledgers.
 
+🌐 **[Learn about Cent](https://www.linkai.work/en/cent)**
+
 🔗 **Live Demo**: [https://cent.linkai.work](https://cent.linkai.work)  
 💾 **Open Source Repository**: [https://github.com/glink25/Cent](https://github.com/glink25/Cent)  
 📖 **Blog**: [https://glink25.github.io/tag/Cent/](https://glink25.github.io/tag/Cent/)  
