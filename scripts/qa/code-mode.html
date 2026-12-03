@@ -109,6 +109,49 @@ window.runQA = async (proxyOrigin) => {
     check("codemode is the only tool schema", records[0].tools.map(tool => tool.name).join() === "codemode");
     const invocation = last.history.find(message => message.role === "tool")?.formatted.returns;
     check("code discovery and execution", invocation?.result?.answer === "ok" && invocation.result.discovery.results[0].path === "tools.echo");
+    let files = {};
+    let imageSent = false;
+    let imageFinish;
+    let startedImage = false;
+    const visionProvider = {
+        request(input) {
+            let reply;
+            if (input.tools.length === 0) {
+                imageSent = input.history[0].assets?.[0]?.type === "image/png";
+                reply = { answer: "Vision response" };
+            } else if (startedImage) {
+                reply = { answer: "Files processed", finishReason: "stop" };
+            } else {
+                startedImage = true;
+                reply = { answer: "", finishReason: "tool_calls", toolCalls: [{
+                    id: "image-test", name: "codemode", params: { code: `async () => {
+                        const image = getFile(1);
+                        await fs.write("chart.png", image);
+                        await fs.write("notes.txt", "draft");
+                        await fs.write("notes.txt", "final");
+                        const before = await fs.list();
+                        const bytes = await fs.readBytes("chart.png");
+                        const notes = await fs.read("notes.txt");
+                        const interpretation = await attachments.inspectImage({index: 1, question: "Inspect this image"});
+                        await fs.remove("notes.txt");
+                        return {before, count: bytes.length, notes, interpretation};
+                    }` },
+                }] };
+            }
+            return Object.assign(Promise.resolve((async function* () { yield reply; })()), { abort() {} });
+        },
+    };
+    const visionSession = createSession({
+        toolMode: "code", tools: [PlaygroundTool], skills: [], provider: visionProvider,
+        playgroundFiles: { read: () => files, update: apply => { files = apply(files); } },
+    });
+    const png = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jxXcAAAAASUVORK5CYII="), c => c.charCodeAt(0));
+    const image = new File([png], "source.png", { type: "image/png" });
+    for await (const item of await visionSession({ message: "Inspect this image", assets: [image] })) imageFinish = item;
+    const imageResult = imageFinish.history.find(message => message.role === "tool")?.formatted.returns?.result;
+    check("uploaded image reaches the vision provider from Code Mode", imageSent && imageResult?.interpretation === "Vision response");
+    check("sandbox file operations preserve binary and text data", imageResult?.count === png.length && imageResult?.notes === "final" &&
+        imageResult?.before.length === 2 && !Object.hasOwn(files, "notes.txt") && files["chart.png"]?.type === "image/png");
     const oldKey = "assistant-v4-chat-store";
     const oldRecord = { state: { chats: [{ id: "old-chat", scope: null, history: [] }] }, version: 1 };
     const oldDatabase = await new Promise((resolve, reject) => {

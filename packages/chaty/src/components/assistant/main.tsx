@@ -45,6 +45,7 @@ import { decideEnter } from "./ime-enter";
 import type { RuntimeConfig } from "./runtime";
 import {
     type Chat,
+    chatHydration,
     flushChatCheckpoints,
     useAssistantChatStore,
 } from "./state";
@@ -364,6 +365,8 @@ function Root({
 
     const send = useCallback(
         async (nextInput?: Input) => {
+            // A first send must not be overwritten by IndexedDB's startup read.
+            await chatHydration;
             const currentChat = readCurrentChat();
             if (sendingRef.current || currentChat?.pending) return;
             const payload = nextInput ?? input;

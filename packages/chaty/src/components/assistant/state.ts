@@ -65,6 +65,8 @@ const checkpoints = checkpointStorage(
     ),
 );
 export const flushChatCheckpoints = checkpoints.flush;
+const hydration = Promise.withResolvers<void>();
+export const chatHydration = hydration.promise;
 
 let previousSnapshot: PersistedAssistantChatState = { chats: [] };
 function persistedSnapshot(
@@ -172,6 +174,7 @@ export const useAssistantChatStore = create<AssistantChatState>()(
             version: 1,
             storage: checkpoints.storage,
             partialize: persistedSnapshot,
+            onRehydrateStorage: () => () => hydration.resolve(),
         },
     ),
 );
