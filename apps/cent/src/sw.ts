@@ -22,6 +22,20 @@ self.addEventListener("message", (event) => {
 // 预缓存由 VitePWA 注入的所有静态资源
 precacheAndRoute(self.__WB_MANIFEST);
 
+// Smart import downloads its parser only when needed and keeps it for offline reuse.
+registerRoute(
+    ({ url, request }) =>
+        url.origin === self.location.origin &&
+        request.destination === "script" &&
+        /\/assets\/(alipay|wechat|statement|papaparse\.min|xlsx\.[^.]+\.min)-[^/]+\.js$/.test(
+            url.pathname,
+        ),
+    new CacheFirst({
+        cacheName: "cent-smart-import",
+        plugins: [new CacheableResponsePlugin({ statuses: [200] })],
+    }),
+);
+
 // 🧩 Safari 导航修复核心逻辑
 const navigationHandler = async (params: any) => {
     const handler = createHandlerBoundToURL("/index.html");

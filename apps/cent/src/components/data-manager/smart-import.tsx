@@ -1,4 +1,5 @@
-import { type ReactNode, useMemo, useState } from "react";
+import { runSafe } from "@glink25/agent-core/sandbox/safe";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { useCopyToClipboard, useLocalStorage } from "react-use";
 import { toast } from "sonner";
 import PopupLayout from "@/layouts/popup-layout";
@@ -19,8 +20,11 @@ import {
 } from "../ui/select";
 import { promptText } from "./llm-prompt";
 import { importFromPreviewResult, showImportPreview } from "./preview-form";
-import AlipayCode from "./schemas/alipay.js?raw";
-import WechatCode from "./schemas/wechat.js?raw";
+
+const builtinTransformers = {
+    alipay: () => import("./schemas/alipay.js?raw"),
+    wechat: () => import("./schemas/wechat.js?raw"),
+};
 
 type ImportTransformer = {
     id: string;
@@ -32,12 +36,12 @@ const getDefaultTransformers = () => [
     {
         label: t("alipay-import-transformer"),
         id: "alipay",
-        transformerCode: AlipayCode,
+        transformerCode: "",
     },
     {
         label: t("wechat-import-transformer"),
         id: "wechat",
-        transformerCode: WechatCode,
+        transformerCode: "",
     },
 ];
 
@@ -103,31 +107,61 @@ export function SmartImport({ onCancel }: { onCancel?: () => void }) {
     const [errorInfo, setErrorInfo] = useState<string>();
     const [, copy] = useCopyToClipboard();
     const [loading, setLoading] = useState(false);
+    const execution = useRef<AbortController>(undefined);
+    useEffect(() => () => execution.current?.abort(), []);
 
     const toImport = async () => {
-        if (!selectedTransformer?.transformerCode || !file) {
+        if (
+            execution.current ||
+            !selectedTransformer ||
+            (!isDefaultTransformer && !selectedTransformer.transformerCode) ||
+            !file
+        ) {
             return;
         }
+        const controller = new AbortController();
+        execution.current = controller;
         setLoading(true);
+        setErrorInfo(undefined);
         const data = await (async () => {
             try {
+                const source = isDefaultTransformer
+                    ? (
+                          await Promise.all([
+                              import("./schemas/statement.js?raw"),
+                              builtinTransformers[
+                                  selected as keyof typeof builtinTransformers
+                              ](),
+                          ])
+                      )
+                          .map((module) => module.default)
+                          .join("\n")
+                    : selectedTransformer.transformerCode;
+                const parser = isDefaultTransformer
+                    ? selected === "alipay" || /\.csv$/i.test(file.name)
+                        ? "csv"
+                        : "xlsx"
+                    : "custom";
                 const result = await runCode(
-                    selectedTransformer.transformerCode,
+                    source,
                     file,
+                    controller.signal,
+                    parser,
                 );
                 return checkJSON(result);
             } catch (error) {
-                console.error(error);
+                if (controller.signal.aborted) return;
                 const errorInfo =
                     (error as Error).message ?? JSON.stringify(error);
                 setErrorInfo(errorInfo);
                 toast.error(errorInfo);
                 return undefined;
             } finally {
-                setLoading(false);
+                execution.current = undefined;
+                if (!controller.signal.aborted) setLoading(false);
             }
         })();
-        if (!data) {
+        if (!data || controller.signal.aborted) {
             return;
         }
         const res = await showImportPreview({
@@ -297,98 +331,53 @@ export function SmartImport({ onCancel }: { onCancel?: () => void }) {
     );
 }
 
-const runCode = (code: string, file: File) => {
-    // 1. 验证和清理
-    const transformCode = code.trim();
-
-    // 2. 动态 Worker 脚本生成
-    const workerScriptContent = `
-                      // 引入 PapaParse 和 XLSX 库的 CDN 地址
-                      importScripts(
-                          'https://cdn.jsdelivr.net/npm/papaparse@5.5.3/papaparse.min.js',
-                          'https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js'
-                      );
-
-                      // --- 暴露依赖 (Papa/XLSX) ---
-                      const ctx = {
-                          Papa: self.Papa, 
-                          XLSX: self.XLSX
-                      };
-
-                      // --- 核心转换函数 (用户输入) ---
-                      ${transformCode}
-
-                      // Web Worker 接收消息的监听器，使用 async/await 来安全地处理 transform 函数的返回值
-                      self.onmessage = async (e) => {
-                          const { fileContent, fileName, DefaultCategories } = e.data;
-                          ctx.DefaultCategories = DefaultCategories;
-                          // 确保 transform 函数存在
-                          if (typeof transform === 'function') {
-                              let result;
-                              try {
-                                  // 使用 await 来确保等待 transform 函数（无论是同步还是异步）的最终结果
-                                  result = await transform(fileContent, ctx);
-                                  
-                                  // 检查返回结果是否是 Promise，如果是，则说明 await 失败或用户返回了未解析的 Promise
-                                  if (result && typeof result.then === 'function') {
-                                       self.postMessage({ error: true, message: "Worker: transform 函数返回了一个未解析的 Promise。请确保返回一个普通对象。", data: [] });
-                                       return; // 阻止后续代码执行
-                                  }
-
-                              } catch (error) {
-                                console.error(error)
-                                  // 捕获 transform 函数执行过程中抛出的同步或异步错误
-                                  result = { error: true, message: "Worker: transform 函数执行异常: " + error.message, data: [] };
-                              }
-                              
-                              // 发送最终的可克隆结果对象
-                              self.postMessage(result);
-                              
-                          } else {
-                               self.postMessage({ error: true, message: "Worker: 用户输入的代码中未定义名为 'transform' 的函数。", data: [] });
-                          }
-                      };
-                  `;
-
-    // 3. Worker 创建和设置
-    const workerBlob = new Blob([workerScriptContent], {
-        type: "application/javascript",
-    });
-    const workerUrl = URL.createObjectURL(workerBlob);
-    const currentWorker = new Worker(workerUrl);
-    return new Promise((resolve, reject) => {
-        // 监听 Worker 的返回结果
-        currentWorker.onmessage = (e) => {
-            const result = e.data;
-
-            if (result.error) {
-                reject(result.message);
-            } else {
-                resolve(result);
-            }
-            // 清理 URL 对象
-            URL.revokeObjectURL(workerUrl);
-        };
-
-        // 监听 Worker 错误
-        currentWorker.onerror = (e) => {
-            console.error("Worker Error:", e);
-            reject(e);
-            // 清理 URL 对象
-            URL.revokeObjectURL(workerUrl);
-        };
-
-        const fileContent = file;
-        const fileName = file.name;
-
-        // 将数据发送到 Worker
-        currentWorker.postMessage({
-            fileContent,
-            fileName,
-            DefaultCategories: BillCategories,
+async function runCode(
+    code: string,
+    file: File,
+    signal: AbortSignal,
+    parser: "csv" | "xlsx" | "custom",
+) {
+    const papa = import("papaparse/papaparse.min.js?raw");
+    const xlsx =
+        parser === "csv"
+            ? undefined
+            : parser === "xlsx"
+              ? import("xlsx/dist/xlsx.mini.min.js?raw")
+              : import("xlsx/dist/xlsx.full.min.js?raw");
+    const libraries = [
+        {
+            source: `(function(){${(await papa).default}\n}).call(globalThis);`,
+            global: "Papa",
+        },
+    ];
+    if (xlsx)
+        libraries.push({
+            source: `(function(){${(await xlsx).default}\n globalThis.XLSX = XLSX; }).call(globalThis);`,
+            global: "XLSX",
         });
+    const result = await runSafe({
+        code: `${code.trim()}\nexport default (file, DefaultCategories) => transform(file, {
+            Papa: globalThis.Papa,
+            XLSX: globalThis.XLSX,
+            DefaultCategories,
+        });`,
+        args: [file, BillCategories],
+        libraries,
+        timeout: 30_000,
+        signal,
     });
-};
+    if (
+        result &&
+        typeof result === "object" &&
+        "error" in result &&
+        result.error
+    ) {
+        throw new Error(
+            "message" in result ? String(result.message) : "Conversion failed",
+        );
+    }
+    return result;
+}
 
 const checkJSON = (v: unknown) => {
     if (!v || typeof v !== "object") {

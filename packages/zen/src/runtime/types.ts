@@ -23,6 +23,7 @@ export type ZenAIToolDefinition = AIChatToolDefinition;
 
 export type ZenSessionRuntime = {
     provider: Provider;
+    toolMode?: "code" | "direct";
     tools: Tool[];
     skills: SkillInput[];
 };

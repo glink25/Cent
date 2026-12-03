@@ -6,8 +6,8 @@ import {
     type ToolContext,
 } from "../assistant";
 import { parseWithSchema } from "../assistant/shared";
+import { codeBindings, createCatalog } from "./catalog";
 import { callPlaygroundFiles } from "./files";
-import createSandBox from "./sandbox";
 
 function toErrorMessage(error: unknown): string {
     return error instanceof Error ? error.message : String(error);
@@ -20,6 +20,44 @@ async function collectSessionFiles(
         msg.role === "user" && msg.assets?.length ? msg.assets : [],
     );
     return files.map((file, i) => ({ index: i + 1, file }));
+}
+
+type BillPage = {
+    items: unknown[];
+    hasMore?: boolean;
+    nextCursor?: string | null;
+    returnedCount?: number;
+};
+
+export async function collectLedgerPages(
+    args: unknown,
+    invoke: (input: unknown) => Promise<unknown>,
+    signal: AbortSignal,
+): Promise<unknown> {
+    const input = (args ?? {}) as Record<string, unknown>;
+    if (input.limit !== undefined) return invoke(input);
+    let page = (await invoke({ ...input, limit: 1000 })) as BillPage;
+    const items = [...page.items];
+    const cursors = new Set<string>();
+    while (page.hasMore ?? Boolean(page.nextCursor)) {
+        signal.throwIfAborted();
+        if (!page.nextCursor || cursors.has(page.nextCursor))
+            throw new Error(
+                "Ledger query returned an incomplete or repeated cursor",
+            );
+        cursors.add(page.nextCursor);
+        page = (await invoke({
+            ...input,
+            limit: 1000,
+            cursor: page.nextCursor,
+        })) as BillPage;
+        for (const item of page.items) items.push(item);
+    }
+    return {
+        ...page,
+        items,
+        ...("returnedCount" in page ? { returnedCount: items.length } : {}),
+    };
 }
 
 export function createPlaygroundTool(
@@ -54,6 +92,9 @@ export function createPlaygroundTool(
             result: z.unknown().optional(),
             error: z.string().optional(),
             change: z.unknown().optional(),
+            terminal: z
+                .object({ name: z.string(), value: z.unknown() })
+                .optional(),
         }),
         handler: (async (
             arg: {
@@ -78,51 +119,84 @@ export function createPlaygroundTool(
             };
             const transferable = await collectSessionFiles(history);
 
-            // 宿主侧的工具调用：根据名称在本会话的工具列表中查找并执行其 handler，
-            // 复用与普通工具调用一致的 schema 校验。这些调用不会写入对话历史，
-            // 视为 playground 调用的内部行为（与 getFile 一样），避免污染上下文。
+            const codeMode = ctx.toolMode === "code";
+            const catalog = codeMode
+                ? createCatalog(tools, allowWrites)
+                : undefined;
+            let terminal: { name: string; value: unknown } | undefined;
+            let ending = false;
             let live = true;
-            const callHost = async (name: string, params: unknown) => {
+            const callHost = async (
+                name: string,
+                params: unknown,
+                signal: AbortSignal,
+            ) => {
+                signal.throwIfAborted();
                 ctx.signal?.throwIfAborted();
-                if (!live) throw new Error("Playground execution ended");
+                if (!live || ending)
+                    throw new Error("Code execution has ended");
                 if (name === "@playground/files" && ctx.playgroundFiles)
                     return callPlaygroundFiles(ctx.playgroundFiles, params);
-                if (name === "playground") {
-                    throw new Error("playground cannot call itself.");
-                }
-                const tool = tools.find((t) => t.name === name);
-                ctx.signal?.throwIfAborted();
-                if (
-                    !tool?.exposure?.code ||
-                    (!allowWrites && tool.effect === "write")
-                ) {
-                    throw new Error(`Tool "${name}" not found.`);
-                }
+                if (name === "codemode.search" && catalog)
+                    return catalog.search(params);
+                if (name === "codemode.describe" && catalog)
+                    return catalog.describe(params);
+                const tool = catalog
+                    ? catalog.methods.get(name)
+                    : tools.find(
+                          (candidate) =>
+                              candidate.name === name &&
+                              candidate.exposure?.code &&
+                              (allowWrites || candidate.effect !== "write"),
+                      );
+                if (!tool || tool.name === "playground")
+                    throw new Error(`Capability "${name}" is unavailable`);
                 const parsed = parseWithSchema(tool.argSchema, params);
-                const returns = await tool.handler(
-                    parsed as never,
-                    executionContext,
-                );
-                ctx.signal?.throwIfAborted();
-                return parseWithSchema(tool.returnSchema, returns);
+                if (tool.endsTurn) ending = true;
+                try {
+                    const invoke = async (input: unknown) =>
+                        parseWithSchema(
+                            tool.returnSchema,
+                            await tool.handler(
+                                parseWithSchema(tool.argSchema, input) as never,
+                                executionContext,
+                            ),
+                        );
+                    const returns =
+                        codeMode &&
+                        ["query", "listLedgerObjects"].includes(tool.name)
+                            ? await collectLedgerPages(params, invoke, signal)
+                            : await invoke(parsed);
+                    signal.throwIfAborted();
+                    if (tool.endsTurn)
+                        terminal = { name: tool.name, value: returns };
+                    return returns;
+                } catch (error) {
+                    if (tool.endsTurn) ending = false;
+                    throw error;
+                }
             };
 
-            // 根据本会话注册的工具动态生成 `tools` 对象（排除 playground 自身），
-            // 每个键经 RPC 桥接路由到宿主侧的 callHost。新增工具无需改动此处。
-            const toolNames = tools
-                .filter(
-                    (tool) =>
-                        tool.exposure?.code &&
-                        (allowWrites || tool.effect !== "write"),
-                )
-                .map((t) => t.name)
-                .filter((name) => name !== "playground");
-            const toolsPrelude = toolNames
-                .map(
-                    (name) =>
-                        `tools[${JSON.stringify(name)}] = (params) => globalThis.__CALL_HOST__(${JSON.stringify(name)}, params);`,
-                )
-                .join("\n");
+            const toolsPrelude = catalog
+                ? codeBindings([
+                      ...catalog.methods.keys(),
+                      "codemode.search",
+                      "codemode.describe",
+                  ])
+                : "const tools = Object.freeze(" +
+                  "{" +
+                  tools
+                      .filter(
+                          (tool) =>
+                              tool.exposure?.code &&
+                              (allowWrites || tool.effect !== "write"),
+                      )
+                      .map(
+                          ({ name }) =>
+                              `[${JSON.stringify(name)}]: params => globalThis.__CALL_HOST__(${JSON.stringify(name)}, params)`,
+                      )
+                      .join(",") +
+                  "});";
             const filePrelude = ctx.playgroundFiles
                 ? `const fileCall = (method, args) => globalThis.__CALL_HOST__("@playground/files", {method, ...args});
 const fs = Object.freeze({
@@ -136,29 +210,39 @@ const fs = Object.freeze({
                 : "";
             const prelude =
                 `const getFile = (index) => globalThis.__FROM_TRANSFER__.find(f => f.index === index)?.file;\n` +
-                `const tools = {};\n${toolsPrelude}\n${filePrelude}`;
-
-            const sandbox = createSandBox(
-                [],
-                undefined,
-                transferable,
-                callHost,
-            );
+                `${toolsPrelude}\n${filePrelude}`;
 
             const batch = begin?.(executionContext);
             const abort = () => lifetime.abort(ctx.signal?.reason);
             if (ctx.signal?.aborted) abort();
             else ctx.signal?.addEventListener("abort", abort, { once: true });
             try {
-                const result = await sandbox.runDefaultExport(
-                    `${prelude}${arg.code}`,
-                    arg.args ?? [],
-                    arg.timeoutMs ?? 10000,
-                    ctx.signal,
-                );
+                const { runSafe } = await import("../sandbox/safe");
+                const sanitized = arg.code
+                    .trim()
+                    .replace(/^```(?:js|javascript)?\s*|\s*```$/gi, "")
+                    .replace(/;\s*$/, "");
+                if (codeMode && !/^async\s*\(\s*\)\s*=>/.test(sanitized))
+                    throw new Error(
+                        "Expected an async JavaScript arrow function: async () => { ... }",
+                    );
+                const source = codeMode
+                    ? "export default (" + sanitized + ");"
+                    : arg.code;
+                const result = await runSafe({
+                    code: prelude + "\n" + source,
+                    args: arg.args,
+                    timeout: arg.timeoutMs ?? 10000,
+                    files: transferable,
+                    signal: ctx.signal,
+                    callHost,
+                });
+                live = false;
+                ctx.signal?.throwIfAborted();
                 return {
                     success: true,
                     result,
+                    ...(terminal ? { terminal } : {}),
                     ...(batch ? { change: await batch.finish(ctx) } : {}),
                 };
             } catch (error) {
@@ -170,7 +254,6 @@ const fs = Object.freeze({
                 live = false;
                 ctx.signal?.removeEventListener("abort", abort);
                 lifetime.abort();
-                sandbox.destroy();
                 batch?.dispose();
             }
         }) as never,

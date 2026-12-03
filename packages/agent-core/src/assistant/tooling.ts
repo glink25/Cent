@@ -192,6 +192,8 @@ export function createTool<
         throw new Error("createTool requires zod schemas for returnSchema.");
     }
     return {
+        codePath: input.codePath,
+        codeWithoutBatch: input.codeWithoutBatch,
         exposure: input.exposure ?? { code: false, native: false },
         effect: input.effect ?? "read",
         label: input.label,

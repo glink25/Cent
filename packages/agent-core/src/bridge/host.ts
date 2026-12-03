@@ -227,6 +227,12 @@ export function createHostTool(
             ? { native: true, code: false }
             : (tool.exposure ?? { native: true, code: false }),
         effect: tool.effect ?? "write",
+        inputJsonSchema: tool.argJsonSchema,
+        outputJsonSchema: tool.returnJsonSchema,
+        codeWithoutBatch: tool.codeWithoutBatch,
+        ...(tool.name === "nativeFetch"
+            ? { codePath: "network.fetch", codeWithoutBatch: true }
+            : {}),
         endsTurn: tool.endsTurn,
         name: tool.name,
         label: tool.label,
@@ -238,7 +244,11 @@ export function createHostTool(
         handler: async (params, ctx) => {
             if (requiresAuthorization(tool)) {
                 const control = host.toolAuthorization;
-                if (!control || !ctx.authorizeTool || ctx.surface === "code")
+                if (
+                    !control ||
+                    !ctx.authorizeTool ||
+                    (ctx.surface === "code" && ctx.toolMode !== "code")
+                )
                     throw new Error("Tool authorization is unavailable");
                 ctx.signal?.throwIfAborted();
                 const value = await control(
@@ -368,6 +378,8 @@ export function adaptHostRuntime(
 
     return {
         scope: init.scope,
+        toolMode: init.toolMode,
+        directTools: init.directTools,
         copyText: host.copyText?.bind(host) ?? fallback.copyText,
         saveFile: host.saveFile?.bind(host) ?? fallback.saveFile,
         resolveReferences: host.resolveReferences,

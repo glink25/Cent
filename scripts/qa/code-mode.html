@@ -1,0 +1,182 @@
+<!doctype html>
+<meta charset="utf-8">
+<body>
+<script type="module">
+import { createFastSandbox, runSafe } from "/packages/agent-core/src/sandbox/safe.ts";
+import createSandbox from "/packages/agent-core/src/playground/sandbox.ts";
+import { PlaygroundTool } from "/packages/agent-core/src/playground/tool.ts";
+import { createSession } from "/packages/agent-core/src/assistant/session.ts";
+import { createTool } from "/packages/agent-core/src/assistant/tooling.ts";
+import { z } from "/packages/agent-core/node_modules/zod/index.js";
+import { requestWebsite } from "/apps/cent/src/components/assistant/tools/website-request.ts";
+import papa from "/apps/cent/node_modules/papaparse/papaparse.min.js?raw";
+import xlsx from "/apps/cent/node_modules/xlsx/dist/xlsx.mini.min.js?raw";
+import statement from "/apps/cent/src/components/data-manager/schemas/statement.js?raw";
+import alipay from "/apps/cent/src/components/data-manager/schemas/alipay.js?raw";
+import wechat from "/apps/cent/src/components/data-manager/schemas/wechat.js?raw";
+window.runQA = async (proxyOrigin) => {
+    const result = {};
+    const check = (name, pass) => { result[name] = Boolean(pass); };
+    const safe = (code, rest) => runSafe({ code, timeout: 1000, ...rest });
+    check("basic worker", await safe("export default () => 42") === 42);
+    check("host RPC", await safe('export default () => __CALL_HOST__("hello", 7)', {
+        callHost: async (name, value) => name === "hello" ? value : null,
+    }) === 7);
+    const sandboxEntryExists = async () =>
+        (await caches.keys()).includes("qa-test") ||
+        (await indexedDB.databases()).some(({ name }) => name === "qa-test");
+    const storageBefore = await sandboxEntryExists();
+    const isolated = await safe(`export default async () => ({
+        worker: typeof Worker, sharedWorker: typeof SharedWorker,
+        storage: await new Promise(resolve => { try {
+            const request = indexedDB.open('qa-test');
+            request.onerror = () => resolve("blocked");
+            request.onsuccess = () => resolve("allowed");
+        } catch { resolve("blocked"); } }),
+        cache: await Promise.resolve().then(() => caches.open("qa-test")).then(() => "allowed", () => "blocked"),
+        opfs: await Promise.resolve().then(() => navigator.storage.getDirectory()).then(() => "allowed", () => "blocked"),
+        webStorage: typeof localStorage,
+        network: await fetch("https://example.org").then(() => "allowed", () => "blocked"),
+    })`);
+    check("no host storage, network or nested workers", isolated.worker === "undefined" && isolated.sharedWorker === "undefined" && isolated.storage === "blocked" && isolated.network === "blocked");
+    check("no Cache Storage, OPFS or Web Storage", isolated.cache === "blocked" && isolated.opfs === "blocked" && isolated.webStorage === "undefined");
+    check("host has no sandbox storage entries", !storageBefore && !await sandboxEntryExists());
+    const opaque = await new Promise(resolve => {
+        const iframe = document.createElement("iframe");
+        iframe.sandbox.add("allow-scripts");
+        iframe.srcdoc = `<script>
+            const attempt = get => { try { get(); return "allowed"; } catch (e) { return e.name; } };
+            parent.postMessage({local: attempt(() => localStorage), session: attempt(() => sessionStorage)}, "*");
+        <${"/script"}>`;
+        const complete = event => {
+            if (event.source !== iframe.contentWindow) return;
+            window.removeEventListener("message", complete);
+            iframe.remove();
+            resolve(event.data);
+        };
+        window.addEventListener("message", complete);
+        document.body.append(iframe);
+    });
+    check("opaque iframe denies localStorage and sessionStorage", opaque.local === "SecurityError" && opaque.session === "SecurityError");
+    let heartbeats = 0;
+    const heartbeat = setInterval(() => heartbeats++, 10);
+    await safe("export default () => { while (true) {} }", { timeout: 100 }).catch(e => check("timeout", /timed out/.test(e.message)));
+    clearInterval(heartbeat);
+    check("long task does not stall main thread", heartbeats > 1);
+    const aborted = new AbortController();
+    const running = safe("export default () => { while (true) {} }", { signal: aborted.signal });
+    setTimeout(() => aborted.abort(), 40);
+    await running.catch(e => check("abort", e.name === "AbortError"));
+    check("iframe cleanup", document.querySelectorAll("iframe").length === 0);
+    const libs = [
+        { source: "(function(){" + papa + "\n}).call(globalThis);", global: "Papa" },
+        { source: "(function(){" + xlsx + "\n globalThis.XLSX = XLSX; }).call(globalThis);", global: "XLSX" },
+    ];
+    const payment = (schema, file) => safe(statement + "\n" + schema +
+        "\nexport default file => transform(file, { Papa, XLSX: globalThis.XLSX, DefaultCategories: [] });", { args: [file], libraries: libs });
+    const alipayData = await payment(alipay, new File([
+        "说明\n交易订单号,收/支,金额,交易时间,交易对方\nA1,支出,18.70,2026-12-01 12:00:00,商户\n",
+    ], "alipay.csv"));
+    check("Alipay moved header and columns", alipayData.items[0]?.id === "A1-alipay" && alipayData.items[0]?.amount === 187000);
+    const wechatData = await payment(wechat, new File([
+        "说明\n说明\n交易单号,收/支,金额(元),交易时间,交易对方\nW1,收入,￥9.50,2026-12-01 12:00:00,商户\n",
+    ], "wechat.csv"));
+    check("WeChat currency", wechatData.items[0]?.id === "W1-wechat" && wechatData.items[0]?.amount === 95000);
+    const xlsxBytes = await safe(`export default () => {
+        const book = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet([
+            ["说明"],
+            ["交易单号", "收/支", "金额(元)", "交易时间", "交易对方"],
+            ["W2", "支出", 10.25, "2026-12-01 12:00:00", "商户"],
+        ]), "Sheet1");
+        return XLSX.write(book, {bookType: "xlsx", type: "array"});
+    }`, { libraries: libs });
+    const numeric = await payment(wechat, new File([xlsxBytes], "wechat.xlsx"));
+    check("WeChat XLSX numeric amount", numeric.items[0]?.id === "W2-wechat" && numeric.items[0]?.amount === 102500);
+    const allowed = createTool({ name: "echo", describe: "Echo", exposure: { native: true, code: true }, argSchema: z.object({ text: z.string() }), returnSchema: z.string(), handler: ({ text }) => text });
+    const records = [];
+    const provider = { request(input) {
+        records.push(input);
+        return Object.assign(Promise.resolve((async function* () {
+            yield records.length === 1
+                ? { answer: "", toolCalls: [{ id: "c1", name: "codemode", params: { code: 'async () => ({ discovery: await codemode.search("echo"), answer: await tools.echo({text: "ok"}) })' } }], finishReason: "tool_calls" }
+                : { answer: "done", finishReason: "stop" };
+        })()), { abort() {} });
+    } };
+    const session = createSession({ toolMode: "code", tools: [PlaygroundTool, allowed], skills: [], provider });
+    let last;
+    for await (const item of await session({ message: "Try the tool" })) last = item;
+    check("codemode is the only tool schema", records[0].tools.map(tool => tool.name).join() === "codemode");
+    const invocation = last.history.find(message => message.role === "tool")?.formatted.returns;
+    check("code discovery and execution", invocation?.result?.answer === "ok" && invocation.result.discovery.results[0].path === "tools.echo");
+    const oldKey = "assistant-v4-chat-store";
+    const oldRecord = { state: { chats: [{ id: "old-chat", scope: null, history: [] }] }, version: 1 };
+    const oldDatabase = await new Promise((resolve, reject) => {
+        const request = indexedDB.open("assistant-v4", 1);
+        request.onupgradeneeded = () => request.result.createObjectStore("chat-store");
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+    });
+    await new Promise((resolve, reject) => {
+        const transaction = oldDatabase.transaction("chat-store", "readwrite");
+        transaction.objectStore("chat-store").put(oldRecord, oldKey);
+        transaction.oncomplete = resolve;
+        transaction.onerror = () => reject(transaction.error);
+    });
+    const { useAssistantChatStore, flushChatCheckpoints } = await import("/packages/chaty/src/components/assistant/state.ts");
+    await useAssistantChatStore.persist.rehydrate();
+    check("updating Chaty starts with an empty conversation list", useAssistantChatStore.getState().chats.length === 0);
+    useAssistantChatStore.getState().setChats([{
+        id: "new-chat", scope: null, history: [{ role: "user", raw: "qa" }],
+        files: { "qa.txt": "new content" },
+    }]);
+    await flushChatCheckpoints();
+    await useAssistantChatStore.persist.rehydrate();
+    const current = useAssistantChatStore.getState().chats;
+    check("new conversation and file persist", current[0]?.id === "new-chat" && current[0]?.files["qa.txt"] === "new content");
+    const untouched = await new Promise((resolve, reject) => {
+        const request = oldDatabase.transaction("chat-store").objectStore("chat-store").get(oldKey);
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+    });
+    oldDatabase.close();
+    check("old Chaty database is unchanged", JSON.stringify(untouched) === JSON.stringify(oldRecord));
+
+    if (proxyOrigin) {
+        await fetch("/qa/seed");
+        check("cookie fixture", document.cookie.includes("chaty_cookie_probe=present"));
+        const signal = new AbortController().signal;
+        for (const [scope, origin] of [["same-origin", location.origin], ["cross-origin", proxyOrigin]]) {
+            for (const method of ["GET", "POST"]) {
+                const body = method === "POST" ? "example" : undefined;
+                const response = await requestWebsite(fetch, new URL("/qa/echo", origin), method, body, undefined, signal);
+                const echoed = JSON.parse(response.body);
+                check(scope + " " + method + " sends no Cookie", echoed.cookie === "" && echoed.method === method && echoed.body === (body || ""));
+            }
+        }
+        check("fetch ignores response Set-Cookie", !document.cookie.includes("chaty_cookie_leaked"));
+        const redirectResponse = await requestWebsite(fetch, new URL("/qa/redirect", proxyOrigin), "POST", "example", undefined, signal).then(() => true, () => false);
+        check("reject redirects before forwarding the POST", !redirectResponse);
+        const { count } = await (await fetch(proxyOrigin + "/qa/redirect-count")).json();
+        check("redirect target did not receive the POST", count === 0);
+        const largeResponse = await requestWebsite(fetch, new URL("/qa/large", proxyOrigin), "GET", undefined, undefined, signal);
+        check("fetch preserves more than 256 KiB", largeResponse.body.length === 300000 && largeResponse.body.endsWith("END"));
+    }
+    const baseline = [];
+    const measured = [];
+    const fastMeasured = [];
+    const fast = createFastSandbox();
+    const timed = async fn => { const from = performance.now(); await fn(); return performance.now() - from; };
+    for (let i = 0; i < 35; i++) {
+        const legacy = createSandbox([]);
+        baseline.push(await timed(() => legacy.runDefaultExport("export default () => 42", [])));
+        legacy.destroy();
+        measured.push(await timed(() => safe("export default () => 42")));
+        fastMeasured.push(await timed(() => fast.run({ code: "export default () => 42", timeout: 1000 })));
+    }
+    fast.dispose();
+    const p95 = (values) => values.sort((a, b) => a - b)[Math.ceil(values.length * .95) - 1];
+    result.benchmark = { oldP95: p95(baseline), safeP95: p95(measured), fastP95: p95(fastMeasured) };
+    return result;
+};
+</script>

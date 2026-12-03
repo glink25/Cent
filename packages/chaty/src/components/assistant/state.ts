@@ -60,7 +60,7 @@ type Persist<S, U = S> = (
 
 const checkpoints = checkpointStorage(
     createIndexedDBStorage<PersistedAssistantChatState>(
-        "assistant-v4",
+        "chaty-v1",
         "chat-store",
     ),
 );
@@ -168,7 +168,7 @@ export const useAssistantChatStore = create<AssistantChatState>()(
             },
         }),
         {
-            name: "assistant-v4-chat-store",
+            name: "chaty-conversations-v1",
             version: 1,
             storage: checkpoints.storage,
             partialize: persistedSnapshot,

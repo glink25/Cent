@@ -23,7 +23,7 @@ import {
     waitForRetry,
 } from "./recovery";
 import { referenceTool } from "./references";
-import { cloneHistory, createUserMessage } from "./shared";
+import { cloneHistory, createUserMessage, parseWithSchema } from "./shared";
 import { recordStreamTiming } from "./stream-scheduling";
 import { retainToolImage } from "./tool-images";
 import {
@@ -53,8 +53,19 @@ import type {
     Tool,
     ToolContext,
     ToolMessage, // 确保导入了 ToolMessage 类型
+    ToolMode,
     TurnResult,
 } from "./type";
+
+export function codeModeTerminal(value: unknown) {
+    const result = z
+        .object({
+            success: z.literal(true),
+            terminal: z.object({ name: z.string(), value: z.unknown() }),
+        })
+        .safeParse(value);
+    return result.success ? result.data.terminal : undefined;
+}
 
 export function createSession({
     history = [],
@@ -70,6 +81,8 @@ export function createSession({
     approveChange,
     authorizeTool,
     playgroundFiles,
+    toolMode = "direct",
+    directTools = [],
 }: {
     history?: History;
     provider: Provider;
@@ -84,9 +97,21 @@ export function createSession({
     approveChange?: ApproveChange;
     authorizeTool?: AuthorizeTool;
     playgroundFiles?: ToolContext["playgroundFiles"];
+    toolMode?: ToolMode;
+    directTools?: readonly string[];
 }): Session {
     const incomingHistory = ensureMessageIds(cloneHistory(history));
-    const baseTools: Tool<any, any>[] = [...tools];
+    const baseTools: Tool<any, any>[] = tools.map((tool) =>
+        toolMode === "code" && tool.name === "playground"
+            ? {
+                  ...tool,
+                  name: "codemode",
+                  describe:
+                      "Write one JavaScript async arrow function (async () => { ... }) that returns a concise result. Use await codemode.search(query) and await codemode.describe(path) to discover available namespaces and typed capabilities. Inspect size, sample or aggregate large results before returning. Use getFile(index) for uploaded files and fs for conversation files when available. Do not repeat committed writes.",
+                  argSchema: z.strictObject({ code: z.string().min(1) }),
+              }
+            : tool,
+    );
 
     const resolvedSkills: ResolvedSkill[] = (skills ?? []).map((s) => {
         const id = (s as any).id ?? (s as any).name;
@@ -113,11 +138,43 @@ export function createSession({
     const listSkillsTool = createListSkillsTool(resolvedSkills);
     const loadSkillTool = createLoadSkillTool(skillMap);
 
+    async function inspectAsset(
+        asset: File,
+        question: string,
+        signal?: AbortSignal,
+    ) {
+        signal?.throwIfAborted();
+        const request = provider.request({
+            configId,
+            tools: [],
+            history: [
+                {
+                    role: "user",
+                    raw: question,
+                    assets: [asset],
+                    assetStartIndex: 1,
+                },
+            ],
+        });
+        const abort = () => request.abort();
+        signal?.addEventListener("abort", abort, { once: true });
+        try {
+            let answer = "";
+            for await (const chunk of await request) {
+                signal?.throwIfAborted();
+                if (chunk.answer) answer = chunk.answer;
+            }
+            if (!answer) throw new Error("Image inspection returned no answer");
+            return answer;
+        } finally {
+            signal?.removeEventListener("abort", abort);
+        }
+    }
     const inspectImage = createTool({
         name: "inspectImage",
         describe:
-            "Read a previous image attachment by its original attachment number using the current vision model.",
-        exposure: { native: true, code: false },
+            "Inspect a conversation image by its original attachment number with the vision model.",
+        exposure: { native: true, code: true },
         argSchema: z.object({
             index: z.number().int().positive(),
             question: z.string().min(1).max(2000),
@@ -129,41 +186,59 @@ export function createSession({
             )[index - 1];
             if (!asset?.type.startsWith("image/"))
                 throw new Error("Image attachment not found");
-            signal?.throwIfAborted();
-            const request = provider.request({
-                configId,
-                tools: [],
-                history: [
-                    {
-                        role: "user",
-                        raw: question,
-                        assets: [asset],
-                        assetStartIndex: index,
-                    },
-                ],
-            });
-            const abort = () => request.abort();
-            signal?.addEventListener("abort", abort, { once: true });
-            try {
-                let answer = "";
-                for await (const chunk of await request) {
-                    signal?.throwIfAborted();
-                    if (chunk.answer) answer = chunk.answer;
-                }
-                if (!answer)
-                    throw new Error("Image inspection returned no answer");
-                return answer;
-            } finally {
-                signal?.removeEventListener("abort", abort);
-            }
+            return inspectAsset(asset, question, signal);
         },
     });
+    const readBillImage = baseTools.find(
+        (tool) => tool.name === "readBillAttachment" && tool.exposure?.code,
+    );
+    const inspectBillImage =
+        readBillImage &&
+        createTool({
+            name: "inspectBillImage",
+            codePath: "attachments.inspectBillImage",
+            exposure: { native: false, code: true },
+            describe:
+                "Inspect a bill's image attachment with the vision model, using bill and attachment IDs from the ledger.",
+            argSchema: z.object({
+                billId: z.string(),
+                attachmentId: z.string(),
+                question: z.string().min(1).max(2000),
+            }),
+            returnSchema: z.string(),
+            async handler({ billId, attachmentId, question }, context) {
+                const params = parseWithSchema(readBillImage.argSchema, {
+                    billId,
+                    attachmentId,
+                });
+                const image = z
+                    .object({
+                        mimeType: z.enum([
+                            "image/png",
+                            "image/jpeg",
+                            "image/gif",
+                            "image/webp",
+                        ]),
+                        data: z.string(),
+                    })
+                    .parse(await readBillImage.handler(params, context));
+                const bytes = Uint8Array.from(atob(image.data), (character) =>
+                    character.charCodeAt(0),
+                );
+                return inspectAsset(
+                    new File([bytes], "bill-image", { type: image.mimeType }),
+                    question,
+                    context.signal,
+                );
+            },
+        });
     const runtimeTools: Tool<any, any>[] = [
         ...baseTools,
         listSkillsTool,
         loadSkillTool,
         ReadConversationTool,
         inspectImage,
+        ...(inspectBillImage ? [inspectBillImage] : []),
         ...(resolveReferences ? [referenceTool(resolveReferences)] : []),
     ];
     const toolMap = new Map<string, Tool<any, any>>(
@@ -188,7 +263,11 @@ export function createSession({
         {
             role: "system",
             id: "chaty-system",
-            raw: getInitialSystemPrompt(),
+            raw:
+                toolMode === "code"
+                    ? getInitialSystemPrompt() +
+                      "\nUse codemode as the native tool. In its JavaScript, use conversation.read for stored result references and skills.list/skills.load for skills."
+                    : getInitialSystemPrompt(),
         },
     );
 
@@ -197,7 +276,15 @@ export function createSession({
         ...incomingHistory.filter((m) => m.role !== "system"),
     ];
 
-    const nativeTools = runtimeTools.filter((tool) => tool.exposure?.native);
+    const kept = new Set(directTools);
+    const nativeTools = runtimeTools.filter(
+        (tool) =>
+            tool.exposure?.native &&
+            (toolMode === "direct" ||
+                tool.name === "codemode" ||
+                kept.has(tool.name)),
+    );
+    const nativeToolMap = new Map(nativeTools.map((tool) => [tool.name, tool]));
 
     const next = (({ message, assets, references, resources }: NextInput) => {
         const controller = new AbortController();
@@ -224,6 +311,7 @@ export function createSession({
             tools: runtimeTools,
             signal: controller.signal,
             surface: "native",
+            toolMode,
             resources,
             playgroundFiles,
         });
@@ -570,7 +658,11 @@ export function createSession({
                                       },
                                   },
                               }
-                            : await executeToolCall(toolMap, call, ctx(call));
+                            : await executeToolCall(
+                                  nativeToolMap,
+                                  call,
+                                  ctx(call),
+                              );
                         retainToolImage(result);
                         result.id = createAgentId();
                         result.formatted.id = call.id;
@@ -585,7 +677,11 @@ export function createSession({
                         controller.signal.throwIfAborted();
                         if (
                             !result.formatted.errors &&
-                            toolMap.get(call.name)?.endsTurn
+                            (toolMap.get(call.name)?.endsTurn ||
+                                (call.name === "codemode" &&
+                                    codeModeTerminal(
+                                        result.formatted.returns,
+                                    ) !== undefined))
                         )
                             ended = true;
                         yield { history: [...working], status: "running" };

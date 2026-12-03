@@ -246,9 +246,12 @@ export type ToolJsonSchema = Record<string, unknown>;
 
 export type ToolPromptDefinition = string;
 
+export type ToolMode = "code" | "direct";
+
 export type ToolExposure = { code: boolean; native: boolean };
 
 export type ToolContext = {
+    toolMode?: ToolMode;
     playgroundFiles?: import("../playground/files").PlaygroundFileStore;
     approveChange?: ApproveChange;
     authorizeTool?: AuthorizeTool;
@@ -268,6 +271,10 @@ export type Tool<Args = unknown, Returns = unknown> = {
     /** Plain user-facing name, independent of Chaty locale and rendering. */
     label?: string;
     exposure?: ToolExposure;
+    codePath?: string;
+    codeWithoutBatch?: boolean;
+    inputJsonSchema?: ToolJsonSchema;
+    outputJsonSchema?: ToolJsonSchema;
     effect?: "read" | "write" | "ui";
     endsTurn?: boolean;
     name: string;
@@ -287,6 +294,8 @@ export type CreateToolInput<
     /** Plain user-facing name, independent of Chaty locale and rendering. */
     label?: string;
     exposure?: ToolExposure;
+    codePath?: string;
+    codeWithoutBatch?: boolean;
     effect?: "read" | "write" | "ui";
     endsTurn?: boolean;
     name: string;

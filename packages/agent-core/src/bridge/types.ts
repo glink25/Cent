@@ -26,6 +26,7 @@ export type AIChatToolDefinition = {
     /** Plain user-facing name; omitted from model tool definitions. */
     label?: string;
     requiresAuthorization?: boolean;
+    codeWithoutBatch?: boolean;
     exposure?: { native: boolean; code: boolean };
     effect?: "read" | "write" | "ui";
     endsTurn?: boolean;
@@ -65,6 +66,8 @@ export type AIChatInitPayload = {
     /** 聊天记录隔离域。宿主应为不同账号/账本提供不同值。 */
     scope?: string;
     bridgeVersion?: number;
+    toolMode?: RuntimeConfig["toolMode"];
+    directTools?: RuntimeConfig["directTools"];
     referenceSupport?: boolean;
     changeSupport?: boolean;
     toolAuthorizationSupport?: boolean;
@@ -250,6 +253,8 @@ export type NativeBridgeMessage =
  * `evaluateJavaScript` / `evaluateJavascript` 回调的处理函数集合。
  */
 export type NativeCallback = {
+    appendChunk?: (base64: string) => void;
+    resolveChunks?: () => void;
     resolve?: (value: unknown) => void;
     reject?: (error: unknown) => void;
     onChunk?: (chunk: ProviderRequestChunk) => void;

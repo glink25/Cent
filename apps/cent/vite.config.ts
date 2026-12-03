@@ -34,6 +34,11 @@ export default defineConfig(({ mode }) => {
         tailwindcss(),
         VitePWA({
             strategies: "injectManifest",
+            injectManifest: {
+                globIgnores: [
+                    "assets/{alipay,wechat,statement,papaparse.min,xlsx.*.min}-*.js",
+                ],
+            },
             srcDir: "src",
             filename: "sw.ts",
             registerType: "prompt",

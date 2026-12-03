@@ -7,7 +7,6 @@ import { deleteBillsInput } from "./bill-tool-contract";
 import { getChangeStatus, proposeChange } from "./changes";
 import { widgetOperations } from "./widget-operations";
 
-const native = { native: true, code: false };
 const writable = { native: true, code: true };
 const id = z.string().min(1);
 const repeat = z.object({
@@ -530,7 +529,7 @@ export const mutationTools = [
     createTool({
         name: "getChangeStatus",
         label: "查询变更状态",
-        exposure: native,
+        exposure: writable,
         describe:
             "Read the result of a WebMCP change by ID. A pending result requires the user to approve in Cent.",
         argSchema: z.object({ changeId: id }),

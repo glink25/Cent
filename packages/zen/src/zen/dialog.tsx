@@ -1182,6 +1182,7 @@ export function ZenExperience({
                     context: current.context,
                     provider: runtime?.provider,
                     hostTools: runtime?.tools,
+                    toolMode: runtime?.toolMode,
                     skills: runtime?.skills,
                     listPosts: (args) => host.listZenPosts(args),
                     resources,

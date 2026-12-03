@@ -130,7 +130,7 @@ export const ledgerToolContracts = {
     readBillAttachment: {
         name: "readBillAttachment",
         label: "读取账单附件",
-        exposure: { native: true, code: false },
+        exposure,
         describe:
             "Read one image attachment by bill ID and attachment ID from query.",
         argSchema: z.object({
