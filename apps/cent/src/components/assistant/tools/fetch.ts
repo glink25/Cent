@@ -73,6 +73,7 @@ export const browserFetchTool = createTool({
             throw new Error("No active ledger");
         const generation = assistantAuthorizationGeneration(scope);
         const key = JSON.stringify([scope, "chat", "website", target.origin]);
+        const canRemember = method !== "POST";
         const closed = new AbortController();
         const unsubscribe = useAssistantLauncher.subscribe((state) => {
             if (!state.open) closed.abort();
@@ -97,7 +98,8 @@ export const browserFetchTool = createTool({
             );
         };
         try {
-            if (hasAssistantGrant(scope, key)) return await execute();
+            if (canRemember && hasAssistantGrant(scope, key))
+                return await execute();
             return await finishToolAuthorization(
                 {
                     id: crypto.randomUUID(),
@@ -112,7 +114,7 @@ export const browserFetchTool = createTool({
                               }
                             : {}),
                     },
-                    canRemember: true,
+                    canRemember,
                 },
                 async (_id, approved, remember) => {
                     if (!approved)
@@ -123,7 +125,7 @@ export const browserFetchTool = createTool({
                         assistantAuthorizationGeneration(scope) !== generation
                     )
                         throw new Error("Website authorization expired");
-                    if (remember)
+                    if (canRemember && remember)
                         rememberAssistantGrant(scope, key, generation);
                     return execute();
                 },

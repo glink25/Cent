@@ -15,6 +15,10 @@ The thin browser approach follows the [Chaty Harness article](https://glink25.gi
 
 An iframe with `allow-scripts` alone has an opaque origin. The [Storage Standard](https://storage.spec.whatwg.org/#obtain-a-storage-key) rejects persistent storage keys for opaque origins. IndexedDB reports a `SecurityError` and [Web Storage](https://html.spec.whatwg.org/multipage/webstorage.html) denies access. Cent terminates the Worker and disposes of its channels, iframe and object URLs. The assistant's explicitly authorized `fs` capability stores files separately, scoped to a conversation.
 
-Web fetch uses `credentials: "omit"`, CORS and `redirect: "error"`. A supplied proxy must allow browser CORS. The [Fetch Standard](https://fetch.spec.whatwg.org/#main-fetch) requires automatic redirect following for cross-origin `no-cors`, so the tool returns an explicit incompatibility error when that mode is requested.
+Web fetch uses `credentials: "omit"`, CORS and `redirect: "error"`. A supplied proxy must allow browser CORS. Every POST shows its destination and body for approval, including when the user remembered access for reads. The [Fetch Standard](https://fetch.spec.whatwg.org/#main-fetch) requires automatic redirect following for cross-origin `no-cors`, so the tool returns an explicit incompatibility error when that mode is requested.
 
 Run `node scripts/qa/run-code-mode.mjs` from the Web repo after installing dependencies. Set `CHROME_BIN` when Chromium is installed outside the standard macOS location or Linux PATH. The script uses an isolated browser profile and loopback fixtures.
+
+## Cent 3.1.1 verification
+
+The Chromium production-build probe passed storage isolation, cancellation, file-store upgrade, statement import, cookie omission and large-response checks. One 35-sample run measured p95 startup at 2.9 ms for the existing Worker, 6.7 ms for Safe and 3.6 ms for the warmed Fast frame. The standalone minified and gzipped modules were 2,489 bytes for the existing Worker and 2,685 bytes for the shared candidate. This run did not meet the agreed performance gate for either candidate.
