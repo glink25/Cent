@@ -1,4 +1,10 @@
 {
+	"switchChat": "切换对话",
+	"chatLoading": "正在加载会话…",
+	"chatRunning": "正在执行",
+	"chatAttention": "需要处理",
+	"chatCompleted": "回复完成",
+	"chatFailed": "已中断",
 	"toolAuthorizationDetails": "查看授权详情",
 	"toolAuthorizationTitle": "允许访问网站？",
 	"changePermission": "允许更改数据？",

@@ -38,28 +38,6 @@ export function runSafe(input: Input) {
     return run(input, frame).finally(frame.dispose);
 }
 
-/** Keep the trusted bootstrap warm while giving each execution a fresh Worker. */
-export function createFastSandbox() {
-    const frame = createFrame();
-    const scope = new AbortController();
-    return {
-        run: (input: Input) =>
-            run(
-                {
-                    ...input,
-                    signal: input.signal
-                        ? AbortSignal.any([input.signal, scope.signal])
-                        : scope.signal,
-                },
-                frame,
-            ),
-        dispose() {
-            scope.abort();
-            frame.dispose();
-        },
-    };
-}
-
 function run(
     {
         code,

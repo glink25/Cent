@@ -143,6 +143,17 @@ function createWorkerCode(whiteList: API[], inject?: string): string {
     `;
 }
 
+export function createWorkerBootstrap(whiteList: API[], inject?: string) {
+    const blob = new Blob([createWorkerCode(whiteList, inject)], {
+        type: "application/javascript",
+    });
+    const url = URL.createObjectURL(blob);
+    return {
+        spawn: () => new Worker(url, { type: "module" }),
+        dispose: () => URL.revokeObjectURL(url),
+    };
+}
+
 /**
  * @description 使用web worker+proxy、with等创建一个简单沙盒运行环境，并且注入一些自定义js代码
  */
@@ -152,15 +163,26 @@ export default function createSandBox(
     transferable?: Array<{ index: number; file: File }>,
     onHostCall?: (name: string, params: unknown) => Promise<unknown>,
 ) {
+    const bootstrap = createWorkerBootstrap(whiteList, inject);
+    return createWorkerSession(
+        bootstrap.spawn,
+        transferable,
+        onHostCall,
+        bootstrap.dispose,
+    );
+}
+
+export function createWorkerSession(
+    spawn: () => Worker,
+    transferable?: Array<{ index: number; file: File }>,
+    onHostCall?: (name: string, params: unknown) => Promise<unknown>,
+    releaseBootstrap?: () => void,
+) {
     let worker: Worker | null = null;
-    const workerCode = createWorkerCode(whiteList, inject);
-    const blob = new Blob([workerCode], { type: "application/javascript" });
-    const workerUrl = URL.createObjectURL(blob);
 
     const initWorker = () => {
         if (!worker) {
-            // 关键：必须指定 type 为 'module'
-            worker = new Worker(workerUrl, { type: "module" });
+            worker = spawn();
             // Transmit transferable data immediately after creation
             if (transferable) {
                 worker.postMessage({ type: "init", transferable });
@@ -184,8 +206,7 @@ export default function createSandBox(
                 const w = initWorker();
                 let settled = false;
                 const onAbort = () => {
-                    settled = true;
-                    disarm();
+                    cleanup();
                     w.terminate();
                     worker = null;
                     reject(signal?.reason ?? new Error("Aborted"));
@@ -284,7 +305,7 @@ export default function createSandBox(
                 worker.terminate();
                 worker = null;
             }
-            URL.revokeObjectURL(workerUrl);
+            releaseBootstrap?.();
         },
     };
 }

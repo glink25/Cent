@@ -1,4 +1,10 @@
 {
+	"switchChat": "Switch conversation",
+	"chatLoading": "Loading conversation…",
+	"chatRunning": "Running",
+	"chatAttention": "Needs attention",
+	"chatCompleted": "Reply complete",
+	"chatFailed": "Interrupted",
 	"toolAuthorizationDetails": "Show request details",
 	"toolAuthorizationTitle": "Allow website access?",
 	"changePermission": "Allow data changes?",

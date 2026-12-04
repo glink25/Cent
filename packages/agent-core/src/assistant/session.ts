@@ -80,6 +80,7 @@ export function createSession({
     resolveReferences,
     approveChange,
     authorizeTool,
+    waitForForeground,
     playgroundFiles,
     toolMode = "direct",
     directTools = [],
@@ -96,6 +97,7 @@ export function createSession({
     resolveReferences?: ReferenceResolver;
     approveChange?: ApproveChange;
     authorizeTool?: AuthorizeTool;
+    waitForForeground?: ToolContext["waitForForeground"];
     playgroundFiles?: ToolContext["playgroundFiles"];
     toolMode?: ToolMode;
     directTools?: readonly string[];
@@ -286,15 +288,21 @@ export function createSession({
     );
     const nativeToolMap = new Map(nativeTools.map((tool) => [tool.name, tool]));
 
-    const next = (({ message, assets, references, resources }: NextInput) => {
+    const next = ((input: NextInput) => {
+        const { resources } = input;
+        const userMessage =
+            "userMessage" in input
+                ? input.userMessage
+                : {
+                      ...createUserMessage(input.message, input.assets),
+                      references: input.references,
+                  };
         const controller = new AbortController();
         let pending: ReturnType<Provider["request"]> | undefined;
         let receivedChunk: ProviderRequestChunk | undefined;
         const working: History = [
             ...persistedHistory,
-            ...ensureMessageIds([
-                { ...createUserMessage(message, assets), references },
-            ]),
+            ...ensureMessageIds([userMessage]),
         ];
         let checkpoint = validContextState(working, contextState);
         let metrics: ContextMetrics | undefined;
@@ -308,6 +316,7 @@ export function createSession({
             authorizeTool:
                 authorizeTool &&
                 ((proposal, signal) => authorizeTool(proposal, signal, call)),
+            waitForForeground,
             tools: runtimeTools,
             signal: controller.signal,
             surface: "native",

@@ -27,6 +27,7 @@ export type AIChatToolDefinition = {
     label?: string;
     requiresAuthorization?: boolean;
     codeWithoutBatch?: boolean;
+    requiresForeground?: boolean;
     exposure?: { native: boolean; code: boolean };
     effect?: "read" | "write" | "ui";
     endsTurn?: boolean;

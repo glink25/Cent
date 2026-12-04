@@ -2,7 +2,8 @@
 <meta charset="utf-8">
 <body>
 <script type="module">
-import { createFastSandbox, runSafe } from "/packages/agent-core/src/sandbox/safe.ts";
+import { runSafe } from "/packages/agent-core/src/sandbox/safe.ts";
+import { createFastSandbox } from "/packages/agent-core/src/sandbox/fast.ts";
 import createSandbox from "/packages/agent-core/src/playground/sandbox.ts";
 import { PlaygroundTool } from "/packages/agent-core/src/playground/tool.ts";
 import { createSession } from "/packages/agent-core/src/assistant/session.ts";
@@ -14,6 +15,110 @@ import xlsx from "/apps/cent/node_modules/xlsx/dist/xlsx.mini.min.js?raw";
 import statement from "/apps/cent/src/components/data-manager/schemas/statement.js?raw";
 import alipay from "/apps/cent/src/components/data-manager/schemas/alipay.js?raw";
 import wechat from "/apps/cent/src/components/data-manager/schemas/wechat.js?raw";
+import { createElement } from "/packages/chaty/node_modules/react/index.js";
+import { createRoot } from "/packages/chaty/node_modules/react-dom/client.js";
+import { Toaster } from "/packages/chaty/node_modules/sonner/dist/index.mjs";
+import Assistant from "/packages/chaty/src/components/assistant/main.tsx";
+import widgetRuntime from "/apps/cent/src/components/widget/core/runtime.js?raw";
+import widgetGlobals from "/apps/cent/src/components/widget/core/global-inject.js?raw";
+
+async function checkConversationUI(check) {
+    const firstReply = Promise.withResolvers();
+    const provider = {
+        request({ history }) {
+            const text = history.findLast(message => message.role === "user")?.raw;
+            return Object.assign(Promise.resolve((async function* () {
+                if (text === "First conversation" && !history.some(message => message.role === "tool")) {
+                    await firstReply.promise;
+                    yield { toolCalls: [{ id: "approval", name: "codemode",
+                        params: { code: 'async () => await tools.requestPermission({})' } }],
+                        finishReason: "tool_calls", answer: "" };
+                } else {
+                    yield { answer: text === "First conversation" ? "First reply completed" : "Second reply completed", finishReason: "stop" };
+                }
+            })()), { abort() {} });
+        },
+    };
+    let approved = false;
+    const permission = createTool({
+        name: "requestPermission",
+        describe: "Request permission for an example website",
+        exposure: { native: false, code: true },
+        codeWithoutBatch: true,
+        argSchema: z.object({}),
+        returnSchema: z.boolean(),
+        handler: async (_, ctx) => {
+            approved = (await ctx.authorizeTool({
+                id: "qa-authorization", scope: { type: "website", origin: "https://example.test" },
+                details: { method: "GET", url: "https://example.test/request" }, canRemember: false,
+            }, ctx.signal)).approved;
+            return approved;
+        },
+    });
+    const view = document.createElement("div");
+    document.body.append(view);
+    const react = createRoot(view);
+    const section = () => view.querySelector(".chaty-root");
+    const button = label => document.querySelector(`button[aria-label="${label}"]`);
+    const named = label => [...document.querySelectorAll("button")].find(button => button.textContent.trim() === label);
+    async function waitFor(description, find) {
+        const until = Date.now() + 5000;
+        while (Date.now() < until) {
+            const value = find();
+            if (value) return value;
+            await new Promise(resolve => setTimeout(resolve, 20));
+        }
+        throw new Error("Chaty UI did not show " + description + ": " + document.body.textContent.slice(0, 800) + " " + [...document.querySelectorAll("[aria-label]")].map(el => el.getAttribute("aria-label")).join(", "));
+    }
+    const click = async (name, find = () => button(name)) => {
+        (await waitFor(name, find)).click();
+        await new Promise(resolve => setTimeout(resolve, 50));
+    };
+    const type = async value => {
+        const textarea = await waitFor("composer", () => view.querySelector("textarea"));
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(textarea, value);
+        textarea.dispatchEvent(new Event("input", { bubbles: true }));
+    };
+    try {
+        react.render(createElement(Assistant.Root, {
+            runtime: { scope: "concurrent-ui", toolMode: "code", tools: [PlaygroundTool, permission],
+                provider, configs: [], skills: [], locale: "en" },
+        }, createElement(Assistant.Content), createElement(Toaster)));
+        await type("First conversation");
+        await click("Send message", () => {
+            const send = button("Send message");
+            return send && !send.disabled && send;
+        });
+        await click("New Chat");
+        await type("Second conversation");
+        await click("Send message", () => {
+            const send = button("Send message");
+            return send && !send.disabled && send;
+        });
+        await waitFor("second reply", () => section()?.textContent.includes("Second reply completed"));
+        await type("Second draft");
+        firstReply.resolve();
+        await click("Switch conversation");
+        const first = await waitFor("background authorization indicator", () => {
+            const row = named("First conversation");
+            return row?.querySelector('[aria-label="Needs attention"]') && row;
+        });
+        check("background Chaty conversation waits for its own approval", !approved &&
+            !section().textContent.includes("Allow website access?"));
+        first.click();
+        await click("Approve", () => named("Approve"));
+        await waitFor("first reply", () => section()?.textContent.includes("First reply completed"));
+        check("returning to a conversation resumes the approved tool", approved);
+        await click("Switch conversation");
+        await click("Second conversation", () => named("Second conversation"));
+        check("switching back restores the second conversation's draft and response",
+            view.querySelector("textarea")?.value === "Second draft" && section().textContent.includes("Second reply completed"));
+    } finally {
+        react.unmount();
+        view.remove();
+    }
+}
+
 window.runQA = async (proxyOrigin) => {
     const result = {};
     const check = (name, pass) => { result[name] = Boolean(pass); };
@@ -152,38 +257,44 @@ window.runQA = async (proxyOrigin) => {
     check("uploaded image reaches the vision provider from Code Mode", imageSent && imageResult?.interpretation === "Vision response");
     check("sandbox file operations preserve binary and text data", imageResult?.count === png.length && imageResult?.notes === "final" &&
         imageResult?.before.length === 2 && !Object.hasOwn(files, "notes.txt") && files["chart.png"]?.type === "image/png");
-    const oldKey = "assistant-v4-chat-store";
-    const oldRecord = { state: { chats: [{ id: "old-chat", scope: null, history: [] }] }, version: 1 };
-    const oldDatabase = await new Promise((resolve, reject) => {
-        const request = indexedDB.open("assistant-v4", 1);
-        request.onupgradeneeded = () => request.result.createObjectStore("chat-store");
-        request.onsuccess = () => resolve(request.result);
-        request.onerror = () => reject(request.error);
-    });
-    await new Promise((resolve, reject) => {
-        const transaction = oldDatabase.transaction("chat-store", "readwrite");
-        transaction.objectStore("chat-store").put(oldRecord, oldKey);
-        transaction.oncomplete = resolve;
-        transaction.onerror = () => reject(transaction.error);
-    });
-    const { useAssistantChatStore, flushChatCheckpoints } = await import("/packages/chaty/src/components/assistant/state.ts");
-    await useAssistantChatStore.persist.rehydrate();
-    check("updating Chaty starts with an empty conversation list", useAssistantChatStore.getState().chats.length === 0);
-    useAssistantChatStore.getState().setChats([{
-        id: "new-chat", scope: null, history: [{ role: "user", raw: "qa" }],
-        files: { "qa.txt": "new content" },
-    }]);
-    await flushChatCheckpoints();
-    await useAssistantChatStore.persist.rehydrate();
-    const current = useAssistantChatStore.getState().chats;
-    check("new conversation and file persist", current[0]?.id === "new-chat" && current[0]?.files["qa.txt"] === "new content");
-    const untouched = await new Promise((resolve, reject) => {
-        const request = oldDatabase.transaction("chat-store").objectStore("chat-store").get(oldKey);
-        request.onsuccess = () => resolve(request.result);
-        request.onerror = () => reject(request.error);
-    });
-    oldDatabase.close();
-    check("old Chaty database is unchanged", JSON.stringify(untouched) === JSON.stringify(oldRecord));
+    const { createConversations } = await import("/packages/chaty/src/components/assistant/state.ts");
+    const errors = [];
+    const root = createConversations(null, error => errors.push(error));
+    await root.initialize();
+    check("fresh Chaty database starts empty", root.index.getState().entries.length === 0);
+    const first = root.add({ id: "first", scope: null, history: [] });
+    const second = root.add({ id: "second", scope: null, history: [] });
+    await root.select("first");
+    first.update(chat => ({
+        ...chat, pending: true, status: "attention", files: { "qa.txt": "first file" },
+        draft: { text: "first draft", assets: [] },
+    }));
+    await root.select("second");
+    second.update(chat => ({
+        ...chat, status: "completed", files: { "qa.txt": "second file" },
+        draft: { text: "second draft", assets: [] },
+    }));
+    check("switching does not stop the first conversation", first.store.getState().pending && root.index.getState().active === "second");
+    first.update(chat => ({ ...chat, status: "completed", pending: false }));
+    await Promise.all([first.flush(), second.flush()]);
+    const reopened = createConversations(null, error => errors.push(error));
+    await reopened.initialize();
+    const load = reopened.select("first");
+    check("unloaded conversation enters preparation", reopened.index.getState().loading);
+    await load;
+    check("first draft and file persist independently", reopened.get("first").store.getState().draft.text === "first draft" &&
+        reopened.get("first").store.getState().files["qa.txt"] === "first file");
+    await reopened.select("missing");
+    check("read error reports once and keeps the previous selection", errors.length === 1 &&
+        reopened.index.getState().active === "first" && !reopened.index.getState().loading);
+    await reopened.select("second");
+    check("second draft and file persist independently", reopened.get("second").store.getState().draft.text === "second draft" &&
+        reopened.get("second").store.getState().files["qa.txt"] === "second file");
+    const scoped = createConversations("other-ledger", error => errors.push(error));
+    await scoped.initialize();
+    check("ledger scopes are isolated", scoped.index.getState().entries.length === 0);
+
+    await checkConversationUI(check);
 
     if (proxyOrigin) {
         await fetch("/qa/seed");
@@ -205,21 +316,57 @@ window.runQA = async (proxyOrigin) => {
         const largeResponse = await requestWebsite(fetch, new URL("/qa/large", proxyOrigin), "GET", undefined, undefined, signal);
         check("fetch preserves more than 256 KiB", largeResponse.body.length === 300000 && largeResponse.body.endsWith("END"));
     }
-    const baseline = [];
-    const measured = [];
-    const fastMeasured = [];
     const fast = createFastSandbox();
+    const baseline = [], fastMeasured = [];
     const timed = async fn => { const from = performance.now(); await fn(); return performance.now() - from; };
-    for (let i = 0; i < 35; i++) {
-        const legacy = createSandbox([]);
-        baseline.push(await timed(() => legacy.runDefaultExport("export default () => 42", [])));
-        legacy.destroy();
-        measured.push(await timed(() => safe("export default () => 42")));
-        fastMeasured.push(await timed(() => fast.run({ code: "export default () => 42", timeout: 1000 })));
+    const widgetModule = URL.createObjectURL(new Blob([widgetGlobals + `
+        export default ctx => Flex(
+            Text(ctx.data.billing.reduce((total, bill) => total + bill.amount, 0)),
+            Text("Edit").onTap(() => ctx.api.edit({value: 42}))
+        );
+    `], { type: "application/javascript" }));
+    const widgetCode = widgetRuntime + `
+import * as widget from ${JSON.stringify(widgetModule)};
+export default input => executeWidget(widget, input);`;
+    const widgetInput = {
+        widgetId: "qa", now: 1,
+        context: { data: { billing: Array.from({ length: 1000 }, (_, i) => ({ amount: i, id: String(i) })) } },
+    };
+    const legacyRun = async (input, host) => {
+        const worker = createSandbox([], undefined, undefined, host);
+        try {
+            return await worker.runDefaultExport(widgetCode, [input]);
+        } finally {
+            worker.destroy();
+        }
+    };
+    const fastRun = (input, callHost) => fast.run({ code: widgetCode, args: [input], timeout: 5000, callHost });
+    try {
+        const normal = await legacyRun(widgetInput);
+        const candidate = await fastRun(widgetInput);
+        check("Fast renders the same Widget v2 DSL with 1,000 bills", JSON.stringify(normal) === JSON.stringify(candidate));
+        const eventId = normal.dsl.children[1].events.onTap;
+        const event = { ...widgetInput, event: { id: eventId }, allowedEvents: [eventId] };
+        let calls = 0;
+        const host = async (name, params) => {
+            check("Fast passes Widget v2 host calls", name === "edit" && params.value === 42);
+            calls++;
+        };
+        await fastRun(event, host);
+        await fastRun({ ...event, allowedEvents: [] }, host).catch(() => undefined);
+        check("Fast respects stale Widget v2 event restrictions", calls === 1);
+        for (let i = 0; i < 50; i++) {
+            const old = async () => baseline.push(await timed(() => legacyRun(widgetInput)));
+            const next = async () => fastMeasured.push(await timed(() => fastRun(widgetInput)));
+            if (i % 2 === 0) { await old(); await next(); }
+            else { await next(); await old(); }
+        }
+    } finally {
+        fast.dispose();
+        URL.revokeObjectURL(widgetModule);
     }
-    fast.dispose();
-    const p95 = (values) => values.sort((a, b) => a - b)[Math.ceil(values.length * .95) - 1];
-    result.benchmark = { oldP95: p95(baseline), safeP95: p95(measured), fastP95: p95(fastMeasured) };
+    const p95 = values => [...values].sort((a, b) => a - b)[Math.ceil(values.length * .95) - 1];
+    result.benchmark = { oldWidgetP95: p95(baseline), fastWidgetP95: p95(fastMeasured) };
     return result;
 };
 </script>

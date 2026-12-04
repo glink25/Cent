@@ -205,9 +205,6 @@ const Turn = memo(
                                 {user?.turnStatus === "cancelled" && (
                                     <span>· {t("flowStopped")}</span>
                                 )}
-                                {user?.turnStatus === "failed" && (
-                                    <span>· {t("flowInterrupted")}</span>
-                                )}
                                 <i
                                     className={`icon-[mdi--chevron-right] size-4 transition-transform ${open ? "rotate-90" : ""}`}
                                 />

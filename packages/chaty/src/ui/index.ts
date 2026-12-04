@@ -18,10 +18,7 @@ export type {
     AIChatTheme,
     RuntimeConfig,
 } from "../components/assistant/runtime";
-export {
-    type Chat,
-    useAssistantChatStore,
-} from "../components/assistant/state";
+export type { Chat } from "../components/assistant/state";
 export {
     applyThemePreference,
     type ThemePreference,

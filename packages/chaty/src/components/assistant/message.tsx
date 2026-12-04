@@ -375,9 +375,9 @@ export const MessageBubble = memo(function MessageBubble({
                         <Collapsible.Trigger className="group/call flex items-center gap-2 flex-1 cursor-pointer hover:text-foreground py-1 rounded min-w-0">
                             <i className="icon-[mdi--console] size-4 shrink-0"></i>
                             <span className="font-medium truncate">
-                                {message.formatted.errors !== undefined
-                                    ? t("error")
-                                    : t("flowDone")}{" "}
+                                {message.formatted.errors === undefined
+                                    ? `${t("flowDone")} `
+                                    : ""}
                                 {label}
                             </span>
                             {message.formatted.runningTime !== undefined && (
@@ -423,18 +423,6 @@ export const MessageBubble = memo(function MessageBubble({
                                 <pre className="mt-1 whitespace-pre-wrap break-all text-xs">
                                     {JSON.stringify(
                                         message.formatted.returns,
-                                        null,
-                                        2,
-                                    )}
-                                </pre>
-                            </div>
-                        )}
-                        {message.formatted.errors !== undefined && (
-                            <div className="text-destructive">
-                                <strong>{t("error")}:</strong>
-                                <pre className="mt-1 whitespace-pre-wrap break-all text-xs">
-                                    {JSON.stringify(
-                                        message.formatted.errors,
                                         null,
                                         2,
                                     )}

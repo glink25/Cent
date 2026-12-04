@@ -242,6 +242,9 @@ export function createHostTool(
             contract?.returnSchema ??
             z.unknown().describe(JSON.stringify(tool.returnJsonSchema)),
         handler: async (params, ctx) => {
+            if (tool.requiresForeground)
+                await ctx.waitForForeground?.(ctx.signal);
+            ctx.signal?.throwIfAborted();
             if (requiresAuthorization(tool)) {
                 const control = host.toolAuthorization;
                 if (

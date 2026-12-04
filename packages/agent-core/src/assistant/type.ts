@@ -251,6 +251,7 @@ export type ToolMode = "code" | "direct";
 export type ToolExposure = { code: boolean; native: boolean };
 
 export type ToolContext = {
+    waitForForeground?: (signal?: AbortSignal) => Promise<void>;
     toolMode?: ToolMode;
     playgroundFiles?: import("../playground/files").PlaygroundFileStore;
     approveChange?: ApproveChange;
@@ -336,10 +337,10 @@ export type ResolvedSkill = SkillMeta & {
     load: () => Promise<string>;
 };
 
-export type NextInput = {
-    message: string;
-    assets?: File[];
-    references?: ConversationReference[];
+export type NextInput = (
+    | { message: string; assets?: File[]; references?: ConversationReference[] }
+    | { userMessage: UserMessage }
+) & {
     /** Optional host-owned cache shared by tools in this turn. */
     resources?: Map<string, unknown>;
 };
