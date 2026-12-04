@@ -155,15 +155,7 @@ export class StashBucket<T extends BaseItem, Meta = any, Config = any> {
     }
 
     async batch(actions: Action<T>[], overlap = false) {
-        const now = Date.now();
-        const fullActions = actions.map(
-            (ac) =>
-                ({
-                    ...ac,
-                    id: v4(),
-                    timestamp: ac.timestamp ?? now,
-                }) as FullAction<T>,
-        );
+        const fullActions = createFullActions(actions);
         const metaOption = fullActions.find((action) => action.type === "meta");
         if (metaOption) {
             const remoteMeta = await this.metaStorage.getValue();
@@ -197,25 +189,7 @@ export class StashBucket<T extends BaseItem, Meta = any, Config = any> {
     }
 
     private async applyStash(stashed: FullAction<T>[]) {
-        // Replay in timestamp order so the last action per item id wins
-        // (last-write-wins). Otherwise a `delete` could remove an item that a
-        // chronologically-later `update` re-created (data loss). Collapsing per
-        // id also removes the put/delete race inside the Promise.all below.
-        const lastById = new Map<string, Update<T> | Delete<T>>();
-        for (const ac of sortBy(stashed, (a) => a.timestamp)) {
-            if (ac.type === "meta") continue;
-            const itemId = ac.type === "delete" ? ac.value : ac.value.id;
-            lastById.set(itemId, ac);
-        }
-        const updates: Update<T>[] = [];
-        const deletes: Delete<T>[] = [];
-        for (const ac of lastById.values()) {
-            if (ac.type === "update") {
-                updates.push(ac);
-            } else {
-                deletes.push(ac);
-            }
-        }
+        const { updates, deletes } = replayActions(stashed);
         await Promise.all([
             this.itemStorage.put(
                 ...updates.map((ac) => ({
@@ -233,8 +207,46 @@ export class StashBucket<T extends BaseItem, Meta = any, Config = any> {
     }
 }
 
+export function createFullActions<T extends BaseItem>(
+    actions: Action<T>[],
+    now = Date.now(),
+    createId = v4,
+): FullAction<T>[] {
+    return actions.map(
+        (action) =>
+            ({
+                ...action,
+                id: createId(),
+                timestamp: action.timestamp ?? now,
+            }) as FullAction<T>,
+    );
+}
+
+export function replayActions<T extends BaseItem>(actions: FullAction<T>[]) {
+    // Replay in timestamp order so the last action per item id wins
+    // (last-write-wins). Otherwise a `delete` could remove an item that a
+    // chronologically-later `update` re-created (data loss). Collapsing per
+    // id also removes the put/delete race inside the Promise.all below.
+    const lastById = new Map<string, Update<T> | Delete<T>>();
+    for (const ac of sortBy(actions, (a) => a.timestamp)) {
+        if (ac.type === "meta") continue;
+        const itemId = ac.type === "delete" ? ac.value : ac.value.id;
+        lastById.set(itemId, ac);
+    }
+    const updates: Update<T>[] = [];
+    const deletes: Delete<T>[] = [];
+    for (const ac of lastById.values()) {
+        if (ac.type === "update") {
+            updates.push(ac);
+        } else {
+            deletes.push(ac);
+        }
+    }
+    return { updates, deletes };
+}
+
 // 对多个相同id的操作，只保留最新的
-function denseStashes<T extends BaseItem>(stashes: FullAction<T>[]) {
+export function denseStashes<T extends BaseItem>(stashes: FullAction<T>[]) {
     const ids = new Set<string>();
     return stashes.filter((ac) => {
         const targetId =
@@ -251,8 +263,8 @@ function denseStashes<T extends BaseItem>(stashes: FullAction<T>[]) {
     });
 }
 
-const diffMeta = (prev: any, current: any) => {
-    const diffs = diff(prev, current, { timestamp: Date.now() });
+export const diffMeta = (prev: any, current: any, timestamp = Date.now()) => {
+    const diffs = diff(prev, current, { timestamp });
     return diffs;
 };
 

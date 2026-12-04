@@ -63,6 +63,22 @@ Cent Web 支持用 JavaScript 编写带按钮、表单和弹窗的**交互式小
 
 小组件可在账本内共享配置，动态生成分类、标签和统计视图。已有 1.x 脚本需要升级至 2.0 才能运行。 [API 文档](./apps/cent/src/components/widget/core/WIDGET_V2_API.md) · [示例源码](./apps/cent/src/components/widget/examples/accounts.js)
 
+### 让Codex接入Cent！
+
+你现在可以直接使用Codex/Claude来分析和写入账本了
+
+```sh
+# 安装 Codex skill
+npx -y @glink25/cent-cli skill install --agent codex
+```
+
+```sh
+# 试着列出账单，把 ./my-ledger 换成含有 meta.json 的账本目录
+npx -y @glink25/cent-cli list --dir ./my-ledger
+```
+
+在新的 Codex 会话中告诉它账本目录，比如「用 Cent 查看 `./my-ledger` 上个月的支出」。[CLI 使用说明](./packages/cent-cli/README.md)
+
 ### 🛠️ 更多功能
 - 📱 **PWA 支持**：可安装到桌面
 - 📥 **智能导入**：支持微信/支付宝账单，可用 AI 创建自定义导入方案

@@ -1,0 +1,26 @@
+---
+name: cent
+description: Query and update a local Cent ledger with cent-cli. Use for Cent bill searches, summaries, bill imports and edits, ledger configuration, attachments, or widget source when the user has a file-backed Cent ledger.
+---
+
+Use `npx -y @glink25/cent-cli` with the path to one existing ledger directory containing `meta.json` and any `ledger-*.json` chunks. Use the CLI to read and write those files. Ask which ledger the user means if more than one matches. A browser-only offline ledger needs to be moved to a file-backed Cent ledger first.
+
+## Read the ledger
+
+- Use `ledger get-metadata --dir <ledger>` to resolve category, tag, currency and member IDs. Use `--viewer-id <name>` for a text ID or `--viewer-id-number <id>` for a numeric Cent ID. Folder mode normally uses the text ID `me`. A Git username is different from a numeric Cent user ID.
+- Use `ledger query-bills` or `list --json` for individual bills, `ledger aggregate-bills` for totals, and `ledger list-objects` for budgets, saved filters, scheduled bills and widget configuration. Use the returned `nextOffset` with the same filters to read another page. Use `widgets list` for widget source or `attachments read-bill-image` with a bill ID and attachment ID for a locally available image.
+- Run a data command with `--help --json` for its input schema. Pass arguments via `--input -` (stdin) or `--input <file>`. Amounts in tool JSON are integers scaled by 10,000. Time is epoch milliseconds and date bounds are inclusive start, exclusive end.
+
+## Make a change
+
+1. Identify the account, target records and sync method. Before changing files, confirm that other devices have finished uploading their pending Cent changes and that the latest remote state is in the local ledger directory. Keep concurrent device edits or background uploads paused until the local change has been reviewed. If freshness cannot be verified, ask the user for the sync status before writing.
+2. Use `ledger import-bills`, `ledger modify-bills`, `ledger edit-metadata` or `widgets modify-widget` with the correct viewer and exact record IDs. Run the command without `--apply` and review the preview. For deletions or substantial edits, use a backup or test copy. Apply the intended operation with `--apply`, check the receipt, then query again when useful. New IDs from a preview are provisional. If the outcome is unclear after an interruption, verify the ledger before retrying an import.
+3. Inspect the resulting file changes. Sync manually with the existing workflow and within the user's authorization. For GitHub or Gitee, confirm the checkout and branch, fetch or pull the latest updates before writing, and inspect the resulting diff before deciding whether to commit and push. For WebDAV or S3, refresh and upload changed files using the configured client. In folder mode, account for any separate folder sync service and refresh other devices after the changes propagate. Report whether the change was applied locally and whether it was propagated.
+4. For widgets, check the declared permissions and inspect the source. To see how a widget runs, open a test ledger copy in Cent in a browser, preferably in a private window. Verify rendering and the relevant interactions there. CLI validation checks static metadata.
+
+Example read:
+
+```sh
+printf '%s' '{"filter":{"type":"expense"},"limit":20}' |
+  npx -y @glink25/cent-cli ledger query-bills --dir ./my-ledger --input -
+```

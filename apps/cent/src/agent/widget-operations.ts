@@ -8,6 +8,7 @@ import type { GlobalMeta } from "@/ledger/type";
 import { useBookStore } from "@/store/book";
 import { useUserStore } from "@/store/user";
 import { readAgentSnapshot } from "./web-host";
+import { listWidgets, listWidgetsInput } from "./widget-data";
 
 const exposure = { code: true, native: false };
 export const widgetOperations = [
@@ -17,7 +18,7 @@ export const widgetOperations = [
         exposure,
         describe:
             "Read installed widget source and configuration. Optional id selects one widget.",
-        argSchema: z.object({ id: z.string().optional() }),
+        argSchema: listWidgetsInput,
         returnSchema: z.unknown(),
         handler: async ({ id }) => {
             const repo = useBookStore.getState().currentBookId;
@@ -26,13 +27,7 @@ export const widgetOperations = [
             const meta = (await StorageAPI.getMeta(repo)) as GlobalMeta;
             if (useBookStore.getState().currentBookId !== repo)
                 throw new Error("Ledger changed");
-            const widgets = (meta.widgets ?? []).map(
-                ({ storage: _, ...widget }) => widget,
-            );
-            if (!id) return widgets;
-            const widget = widgets.find((w) => w.id === id);
-            if (!widget) throw new Error("Widget not found");
-            return widget;
+            return listWidgets(meta, id);
         },
     }),
     createTool({

@@ -347,6 +347,24 @@ importers:
         specifier: ^4.1.9
         version: 4.1.9(@types/node@24.3.1)(vite@8.0.8(@types/node@24.3.1)(esbuild@0.27.2)(jiti@2.6.1)(sass-embedded@1.93.3)(sass@1.93.3)(terser@5.46.1))
 
+  packages/cent-cli:
+    devDependencies:
+      '@glink25/agent-core':
+        specifier: workspace:*
+        version: link:../agent-core
+      '@types/node':
+        specifier: ^24.3.1
+        version: 24.3.1
+      esbuild:
+        specifier: ^0.27.2
+        version: 0.27.2
+      typescript:
+        specifier: ~5.8.3
+        version: 5.8.3
+      zod:
+        specifier: ^4.4.3
+        version: 4.4.3
+
   packages/chaty:
     dependencies:
       '@radix-ui/react-popover':

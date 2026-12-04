@@ -1,0 +1,10 @@
+{
+	"extends": "../../apps/cent/tsconfig.app.json",
+	"compilerOptions": {
+		"paths": {
+			"@/*": ["../../apps/cent/src/*"]
+		},
+		"types": ["node"]
+	},
+	"include": ["src", "../../apps/cent/src/vite-env.d.ts"]
+}

@@ -8,8 +8,6 @@ import { toast } from "sonner";
 import { create } from "zustand";
 import { folderStoragePrefix } from "@/api/endpoints/folder";
 import { loadStorageAPI } from "@/api/storage/dynamic";
-import type { Action } from "@/database/stash";
-import type { Bill, GlobalMeta } from "@/ledger/type";
 import { useBookStore } from "@/store/book";
 import { usePreferenceStore } from "@/store/preference";
 import { useUserStore } from "@/store/user";
@@ -19,17 +17,18 @@ import {
     hasAssistantGrant,
     rememberAssistantGrant,
 } from "./assistant-grants";
+import {
+    type Patch,
+    type Prepare,
+    type Prepared,
+    patchActions,
+    projectSnapshot,
+    type Snapshot,
+    target,
+    valueAt,
+} from "./change-plan";
+import { stripBillStorageFields } from "./data";
 
-type Snapshot = { bills: Bill[]; meta: GlobalMeta; viewer: string | number };
-type BillPatch = { id: string; before?: Bill; after?: Bill };
-type MetaPatch = {
-    key: keyof GlobalMeta;
-    user?: string | number;
-    field?: string;
-    before?: unknown;
-    after?: unknown;
-};
-type Patch = BillPatch | MetaPatch;
 type Change = {
     scope: string;
     book: string;
@@ -137,26 +136,10 @@ async function snapshot(
         api.getMeta(book),
     ]);
     return {
-        bills: bills.map(
-            ({ __create_at, __update_at, __delete_at, ...bill }) => bill,
-        ),
+        bills: bills.map(stripBillStorageFields),
         meta,
         viewer,
     };
-}
-
-function target(patch: Patch) {
-    return "id" in patch ? `bill:${patch.id}` : (patch.field ?? patch.key);
-}
-
-function valueAt(data: Snapshot, patch: Patch) {
-    if ("id" in patch) return data.bills.find((bill) => bill.id === patch.id);
-    if (patch.user !== undefined && patch.field) {
-        return data.meta.personal?.[patch.user]?.[
-            patch.field as keyof NonNullable<GlobalMeta["personal"]>[string]
-        ];
-    }
-    return data.meta[patch.key];
 }
 
 function makeReceipt(
@@ -224,28 +207,7 @@ async function apply(
             )
         )
             return makeReceipt(change, "conflict");
-        const meta = { ...data.meta };
-        const actions: Action<Bill>[] = [];
-        for (const patch of patches) {
-            if ("id" in patch) {
-                const value = patch[next];
-                actions.push(
-                    value
-                        ? { type: "update", value }
-                        : { type: "delete", value: patch.id },
-                );
-            } else if (patch.user !== undefined && patch.field) {
-                const personal = {
-                    ...meta.personal?.[patch.user],
-                    [patch.field]: patch[next],
-                };
-                meta.personal = { ...meta.personal, [patch.user]: personal };
-            } else {
-                Object.assign(meta, { [patch.key]: patch[next] });
-            }
-        }
-        if (patches.some((patch) => "key" in patch))
-            actions.push({ type: "meta", metaValue: meta });
+        const actions = patchActions(data.meta, patches, next);
         if ((await currentScope()).scope !== change.scope || signal?.aborted)
             return makeReceipt(change, "expired");
         if (!undo) await journal(change.proposal.id, change);
@@ -295,8 +257,6 @@ async function apply(
     });
 }
 
-type Prepared = { patches: Patch[]; alwaysAsk?: boolean };
-type Prepare = (snapshot: Snapshot) => Prepared | Promise<Prepared>;
 type Scope = Awaited<ReturnType<typeof currentScope>>;
 const batchKey = "cent:change-batch";
 
@@ -304,26 +264,6 @@ type StagedBatch = {
     stage: (prepare: Prepare) => Promise<unknown>;
     finish: (ctx: ToolContext) => Promise<unknown>;
 };
-
-function projectSnapshot(data: Snapshot, patches: Patch[]): Snapshot {
-    const bills = new Map(data.bills.map((bill) => [bill.id, bill]));
-    const meta = { ...data.meta };
-    for (const patch of patches) {
-        if ("id" in patch) {
-            if (patch.after) bills.set(patch.id, patch.after);
-            else bills.delete(patch.id);
-        } else if (patch.user !== undefined && patch.field) {
-            const personal = {
-                ...meta.personal?.[patch.user],
-                [patch.field]: patch.after,
-            };
-            meta.personal = { ...meta.personal, [patch.user]: personal };
-        } else {
-            Object.assign(meta, { [patch.key]: patch.after });
-        }
-    }
-    return { ...data, bills: [...bills.values()], meta };
-}
 
 export function createChangeBatch(context: ToolContext) {
     let initial: { owner: Scope; data: Snapshot } | undefined;

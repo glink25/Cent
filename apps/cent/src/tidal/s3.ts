@@ -2,6 +2,7 @@ import type { UserInfo } from "@/api/endpoints/type";
 import type { FileEntry } from "@/database/assets";
 import { shortId } from "@/database/id";
 import type { AssetKey, FileLike, StoreStructure, Syncer } from ".";
+import { serializeStoreFile } from "./file-format";
 
 type S3Config = {
     /** S3服务端点URL（例如：https://s3.amazonaws.com 或自建S3服务地址） */
@@ -344,10 +345,7 @@ export const createS3Syncer = (cfg: S3Config): Syncer => {
                         (f.content as Blob).type || "application/octet-stream";
                 } else {
                     // JSON 文件
-                    const contentStr =
-                        typeof f.content === "string"
-                            ? f.content
-                            : JSON.stringify(f.content, null, 2);
+                    const contentStr = serializeStoreFile(f.content);
                     body = contentStr;
                     contentType = "application/json";
                 }

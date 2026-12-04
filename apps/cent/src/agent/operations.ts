@@ -1,9 +1,10 @@
+import { createTool } from "@glink25/agent-core/assistant/define-tool";
+import type { Tool, ToolContext } from "@glink25/agent-core/assistant/type";
 import {
     defaultFields,
     LEDGER_AMOUNT_SCALE,
     ledgerToolContracts,
 } from "@glink25/agent-core/ledger-tools";
-import { createTool, type Tool, type ToolContext } from "@/assistant";
 import type { Bill, GlobalMeta } from "@/ledger/type";
 import {
     aggregateBills,
@@ -25,7 +26,10 @@ export type AgentSnapshot = {
     effectiveMeta?: () => Promise<GlobalMeta>;
     readAttachment?: (bill: Bill, index: number) => Promise<Blob>;
 };
-export type AgentDataHost = { snapshot(): Promise<AgentSnapshot> };
+export type AgentDataHost = {
+    snapshot(): Promise<AgentSnapshot>;
+    encodeAttachment?(blob: Blob): Promise<string>;
+};
 
 const ledgerUnits = { amountScale: LEDGER_AMOUNT_SCALE } as const;
 
@@ -289,7 +293,7 @@ export function createDataOperations(host: AgentDataHost): Tool[] {
         }),
         createTool({
             ...ledgerToolContracts.listLedgerObjects,
-            handler: async ({ kind, id, limit, cursor }, ctx) => {
+            handler: async ({ kind, id, offset, limit, cursor }, ctx) => {
                 const active = await snapshotFor(ctx);
                 const signature = JSON.stringify([kind, id]);
                 const saved = continuation(
@@ -299,7 +303,7 @@ export function createDataOperations(host: AgentDataHost): Tool[] {
                     ctx.signal,
                 );
                 const snapshot = saved?.snapshot ?? active;
-                const offset = saved?.offset ?? 0;
+                offset = saved?.offset ?? offset;
                 const meta =
                     kind === "savedFilters" || kind === "widgets"
                         ? await (snapshot.effectiveMeta?.() ?? snapshot.meta)
@@ -353,6 +357,7 @@ export function createDataOperations(host: AgentDataHost): Tool[] {
                         .slice(offset, end)
                         .map((row) => project(row, ledgerObjectFields[kind])),
                     matchedCount: rows.length,
+                    nextOffset: end < rows.length ? end : null,
                     nextCursor:
                         end < rows.length
                             ? nextCursor(snapshot, end, signature, ctx.signal)
@@ -387,8 +392,10 @@ export function createDataOperations(host: AgentDataHost): Tool[] {
                           ? "image/webp"
                           : null;
                 if (!mimeType) throw new Error("Unsupported attachment format");
-                const { blobToBase64 } = await import("@/utils/file");
-                return { mimeType, data: await blobToBase64(blob) };
+                const encode =
+                    host.encodeAttachment ??
+                    (await import("@/utils/file")).blobToBase64;
+                return { mimeType, data: await encode(blob) };
             },
         }),
     ] as Tool[];

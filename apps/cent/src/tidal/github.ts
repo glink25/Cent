@@ -10,6 +10,7 @@ import type {
     StoreStructure,
     Syncer,
 } from ".";
+import { serializeStoreFile } from "./file-format";
 
 const loadOctokit = () =>
     import("@octokit/core").then(({ Octokit }) => {
@@ -208,10 +209,7 @@ export const createGithubSyncer = (config: {
                     if (f.content instanceof File) {
                         return f.content;
                     }
-                    const contentStr =
-                        typeof f.content === "string"
-                            ? f.content
-                            : JSON.stringify(f.content, null, 2);
+                    const contentStr = serializeStoreFile(f.content);
                     return new File(
                         [new Blob([contentStr])],
                         pathToName(f.path),

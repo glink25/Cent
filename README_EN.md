@@ -63,6 +63,22 @@ Browse examples and usage guides in [Widget Showcase](https://github.com/glink25
 
 Widgets can share settings across a ledger and generate categories, tags, and statistics views dynamically. Existing 1.x scripts must be upgraded to 2.0 to run. [API documentation](./apps/cent/src/components/widget/core/WIDGET_V2_API.md) · [Example source](./apps/cent/src/components/widget/examples/accounts.js)
 
+### Connect Codex to Cent!
+
+You can now use Codex or Claude to analyze and update your Cent ledger directly.
+
+```sh
+# Install the Codex skill
+npx -y @glink25/cent-cli skill install --agent codex
+```
+
+```sh
+# List bills. Replace ./my-ledger with the ledger directory containing meta.json.
+npx -y @glink25/cent-cli list --dir ./my-ledger
+```
+
+In a new Codex chat, give it your ledger directory. For example, ask “Use Cent to show last month's expenses in `./my-ledger`.” [CLI guide](./packages/cent-cli/README.md)
+
 ### 🛠️ More Features
 - 📱 **PWA Support**: Install to desktop
 - 📥 **Smart Import**: WeChat/Alipay bills, create custom import schemes with AI

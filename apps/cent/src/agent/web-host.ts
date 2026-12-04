@@ -11,7 +11,7 @@ import { useBookStore } from "@/store/book";
 import { useUserStore } from "@/store/user";
 import { resolveAttachment } from "@/utils/attachment";
 import { base64ToFile } from "@/utils/file";
-import { creatorKey } from "./data";
+import { creatorKey, readableBills } from "./data";
 import type { AgentSnapshot } from "./operations";
 
 let scope = 0;
@@ -34,13 +34,7 @@ export async function readAgentSnapshot(): Promise<AgentSnapshot> {
         StorageDeferredAPI.readAllBills(bookId),
         StorageAPI.getMeta(bookId),
     ]);
-    const bills = items.filter(
-        (bill) =>
-            typeof bill.id === "string" &&
-            Number.isFinite(bill.time) &&
-            Number.isSafeInteger(bill.amount) &&
-            (bill.type === "income" || bill.type === "expense"),
-    );
+    const bills = readableBills(items);
     const base = (raw ?? {}) as GlobalMeta;
     const meta = { ...base, categories: base.categories ?? BillCategories };
     const currentUser = useUserStore.getState();
