@@ -51,8 +51,9 @@ import type {
     SkillInput,
     SystemMessage,
     Tool,
+    ToolActivity,
     ToolContext,
-    ToolMessage, // 确保导入了 ToolMessage 类型
+    ToolMessage,
     ToolMode,
     TurnResult,
 } from "./type";
@@ -65,6 +66,48 @@ export function codeModeTerminal(value: unknown) {
         })
         .safeParse(value);
     return result.success ? result.data.terminal : undefined;
+}
+
+async function* executeWithActivity(
+    tools: Map<string, Tool>,
+    call: ProviderToolCall,
+    context: ToolContext,
+    preview: (operation: ToolActivity) => TurnResult,
+): AsyncGenerator<TurnResult, ToolMessage> {
+    if (call.name !== "codemode") return executeToolCall(tools, call, context);
+    let next = Promise.withResolvers<void>();
+    let operation: ToolActivity | undefined;
+    let complete = false;
+    const active = new Set<ToolActivity>();
+    const publish = (activity: ToolActivity) => {
+        if (activity === operation) return;
+        operation = activity;
+        next.resolve();
+    };
+    const execution = executeToolCall(tools, call, {
+        ...context,
+        reportToolActivity(activity) {
+            active.add(activity);
+            publish(activity);
+            return () => {
+                active.delete(activity);
+                if (operation !== activity) return;
+                const remaining = [...active].at(-1);
+                if (remaining) publish(remaining);
+            };
+        },
+    });
+    const finish = () => {
+        complete = true;
+        next.resolve();
+    };
+    void execution.then(finish, finish);
+    while (!complete) {
+        await next.promise;
+        next = Promise.withResolvers<void>();
+        if (!complete && operation) yield preview(operation);
+    }
+    return execution;
 }
 
 export function createSession({
@@ -109,8 +152,15 @@ export function createSession({
                   ...tool,
                   name: "codemode",
                   describe:
-                      "Write one JavaScript async arrow function (async () => { ... }) that returns a concise result. Use await codemode.search(query) and await codemode.describe(path) to discover available namespaces and typed capabilities. Inspect size, sample or aggregate large results before returning. Use getFile(index) for uploaded files and fs for conversation files when available. Do not repeat committed writes.",
-                  argSchema: z.strictObject({ code: z.string().min(1) }),
+                      'Execute one JavaScript function passed in the code string. Example: async () => (await codemode.search("ledger")).results.map(x => x.path). Await tools inside the function and return a concise result.',
+                  argSchema: z.strictObject({
+                      code: z
+                          .string()
+                          .min(1)
+                          .describe(
+                              'JavaScript function expression such as async () => { return await codemode.describe("ledger.queryBills"); }. No Markdown or export statement.',
+                          ),
+                  }),
               }
             : tool,
     );
@@ -267,8 +317,11 @@ export function createSession({
             id: "chaty-system",
             raw:
                 toolMode === "code"
-                    ? getInitialSystemPrompt() +
-                      "\nUse codemode as the native tool. In its JavaScript, use conversation.read for stored result references and skills.list/skills.load for skills."
+                    ? getInitialSystemPrompt("code") +
+                      `
+
+Code Mode: call codemode with {"code":"async () => { return await codemode.describe('ledger.queryBills'); }"}. This sends JavaScript, not TypeScript. Each call is a fresh execution; variables do not carry over. Await every operation. Namespaces such as skills, ledger, fs and codemode are already provided. Use distinct local variables, for example const availableSkills = await skills.list(). Return data explicitly; the tool response puts it in returns.result when returns.success is true, or returns.error when it fails.
+Use codemode.search("keyword") for unknown capabilities and codemode.describe("namespace.method") for their argument and result contracts. Use an exact namespaced method once its contract is known. Use skills.list() and skills.load({ id: "playground" }) to load execution guidance, and conversation.read for stored results. Use getFile(index) for uploaded files and fs for conversation files when available. Summarize, sample or aggregate large host results in JavaScript before returning. On failure, use the error to correct the specific call. Do not replay committed writes.`
                     : getInitialSystemPrompt(),
         },
     );
@@ -654,6 +707,7 @@ export function createSession({
                             },
                         };
                         const started = Date.now();
+                        const context = ctx(call);
                         const result: ToolMessage = ended
                             ? {
                                   role: "tool",
@@ -667,10 +721,22 @@ export function createSession({
                                       },
                                   },
                               }
-                            : await executeToolCall(
+                            : yield* executeWithActivity(
                                   nativeToolMap,
                                   call,
-                                  ctx(call),
+                                  context,
+                                  (snapshot) => ({
+                                      history: [...working],
+                                      status: "running",
+                                      activeTool: snapshot.name,
+                                      activity: {
+                                          phase: "executing",
+                                          callId: call.id,
+                                          name: call.name,
+                                          operation: snapshot,
+                                          messageId: finalMessage.id,
+                                      },
+                                  }),
                               );
                         retainToolImage(result);
                         result.id = createAgentId();

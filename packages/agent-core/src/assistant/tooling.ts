@@ -138,8 +138,16 @@ export function createLoadSkillTool(
 }
 
 // 工具现在通过 API 原生 tools 字段下发，system prompt 不再注入工具文本描述。
-export function getInitialSystemPrompt() {
-    return systemPromptTemplate.trim();
+export function getInitialSystemPrompt(
+    mode: ToolContext["toolMode"] = "direct",
+) {
+    const prompt = systemPromptTemplate.trim();
+    return mode === "code"
+        ? prompt.replace(
+              "Use readConversation with",
+              "Use conversation.read in Code Mode with",
+          )
+        : prompt;
 }
 
 export async function executeToolCall(

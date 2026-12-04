@@ -121,7 +121,11 @@ export function createPlaygroundTool(
 
             const codeMode = ctx.toolMode === "code";
             const catalog = codeMode
-                ? createCatalog(tools, allowWrites)
+                ? createCatalog(
+                      tools,
+                      allowWrites,
+                      Boolean(ctx.playgroundFiles),
+                  )
                 : undefined;
             let terminal: { name: string; value: unknown } | undefined;
             let ending = false;
@@ -135,12 +139,48 @@ export function createPlaygroundTool(
                 ctx.signal?.throwIfAborted();
                 if (!live || ending)
                     throw new Error("Code execution has ended");
-                if (name === "@playground/files" && ctx.playgroundFiles)
-                    return callPlaygroundFiles(ctx.playgroundFiles, params);
-                if (name === "codemode.search" && catalog)
-                    return catalog.search(params);
-                if (name === "codemode.describe" && catalog)
-                    return catalog.describe(params);
+                if (name === "@playground/files" && ctx.playgroundFiles) {
+                    const method = (params as { method?: unknown })?.method;
+                    const finish =
+                        codeMode &&
+                        typeof method === "string" &&
+                        [
+                            "list",
+                            "read",
+                            "readBytes",
+                            "write",
+                            "remove",
+                        ].includes(method)
+                            ? ctx.reportToolActivity?.({
+                                  name: "fs",
+                                  path: `fs.${method}`,
+                              })
+                            : undefined;
+                    try {
+                        return await callPlaygroundFiles(
+                            ctx.playgroundFiles,
+                            params,
+                        );
+                    } finally {
+                        finish?.();
+                    }
+                }
+                if (
+                    catalog &&
+                    (name === "codemode.search" || name === "codemode.describe")
+                ) {
+                    const finish = ctx.reportToolActivity?.({
+                        name,
+                        path: name,
+                    });
+                    try {
+                        return name === "codemode.search"
+                            ? catalog.search(params)
+                            : catalog.describe(params);
+                    } finally {
+                        finish?.();
+                    }
+                }
                 const tool = catalog
                     ? catalog.methods.get(name)
                     : tools.find(
@@ -151,9 +191,11 @@ export function createPlaygroundTool(
                       );
                 if (!tool || tool.name === "playground")
                     throw new Error(`Capability "${name}" is unavailable`);
-                const parsed = parseWithSchema(tool.argSchema, params);
-                if (tool.endsTurn) ending = true;
+                const finish = codeMode
+                    ? ctx.reportToolActivity?.({ name: tool.name, path: name })
+                    : undefined;
                 try {
+                    if (tool.endsTurn) ending = true;
                     const invoke = async (input: unknown) =>
                         parseWithSchema(
                             tool.returnSchema,
@@ -166,14 +208,20 @@ export function createPlaygroundTool(
                         codeMode &&
                         ["query", "listLedgerObjects"].includes(tool.name)
                             ? await collectLedgerPages(params, invoke, signal)
-                            : await invoke(parsed);
+                            : await invoke(params);
                     signal.throwIfAborted();
                     if (tool.endsTurn)
                         terminal = { name: tool.name, value: returns };
                     return returns;
                 } catch (error) {
                     if (tool.endsTurn) ending = false;
-                    throw error;
+                    if (!codeMode || signal.aborted || ctx.signal?.aborted)
+                        throw error;
+                    throw new Error(
+                        `${name}: ${toErrorMessage(error)}. Use codemode.describe(${JSON.stringify(name)}) to check the contract if needed.`,
+                    );
+                } finally {
+                    finish?.();
                 }
             };
 
@@ -220,12 +268,11 @@ const fs = Object.freeze({
                 const { runSafe } = await import("../sandbox/safe");
                 const sanitized = arg.code
                     .trim()
-                    .replace(/^```(?:js|javascript)?\s*|\s*```$/gi, "")
-                    .replace(/;\s*$/, "");
-                if (codeMode && !/^async\s*\(\s*\)\s*=>/.test(sanitized))
-                    throw new Error(
-                        "Expected an async JavaScript arrow function: async () => { ... }",
-                    );
+                    .replace(/^```(?:javascript|js)?[ \t]*\r?\n|\s*```$/gi, "")
+                    .replace(/;\s*$/, "")
+                    .trim();
+                // The module loader and Worker enforce a callable default export.
+                // Parenthesized expressions and async function expressions also work.
                 const source = codeMode
                     ? "export default (" + sanitized + ");"
                     : arg.code;
@@ -246,9 +293,24 @@ const fs = Object.freeze({
                     ...(batch ? { change: await batch.finish(ctx) } : {}),
                 };
             } catch (error) {
+                const message = toErrorMessage(error);
+                const shadowed =
+                    /Cannot access '([a-zA-Z_][a-zA-Z0-9_]*)' before initialization/.exec(
+                        message,
+                    )?.[1];
+                const namespaceCollision =
+                    catalog &&
+                    shadowed &&
+                    (shadowed === "codemode" ||
+                        (shadowed === "fs" && ctx.playgroundFiles) ||
+                        [...catalog.methods.keys()].some((path) =>
+                            path.startsWith(shadowed + "."),
+                        ));
                 return {
                     success: false,
-                    error: toErrorMessage(error),
+                    error: namespaceCollision
+                        ? `${message}. Rename the local variable so it does not shadow the provided ${shadowed} namespace.`
+                        : message,
                 };
             } finally {
                 live = false;

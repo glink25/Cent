@@ -23,6 +23,8 @@ import { createHostTool } from "/packages/agent-core/src/bridge/host.ts";
 
 async function checkConversationUI(check) {
     const firstReply = Promise.withResolvers();
+    const finishPreview = Promise.withResolvers();
+    let modelReceivedToolError = false;
     const provider = {
         request({ history }) {
             const text = history.findLast(message => message.role === "user")?.raw;
@@ -32,6 +34,16 @@ async function checkConversationUI(check) {
                     yield { toolCalls: [{ id: "approval", name: "codemode",
                         params: { code: 'async () => { await tools.preview({}); return tools.requestPermission({}); }' } }],
                         finishReason: "tool_calls", answer: "" };
+                } else if (text === "Tool error check") {
+                    const response = history.findLast(message => message.role === "tool");
+                    if (!response) {
+                        yield { toolCalls: [{ id: "tool-error", name: "codemode", params: {
+                            code: "async function () { return await tools.fail({}); }",
+                        } }], finishReason: "tool_calls", answer: "" };
+                    } else {
+                        modelReceivedToolError = JSON.stringify(response).includes("tools.fail: fixture operation failed");
+                        yield { answer: "Model recovered", finishReason: "stop" };
+                    }
                 } else {
                     yield { answer: text === "First conversation" ? "First reply completed" : "Second reply completed", finishReason: "stop" };
                 }
@@ -42,9 +54,10 @@ async function checkConversationUI(check) {
     let nativePreviewOpened = false;
     const preview = createHostTool({ callTool: async () => {
         nativePreviewOpened = true;
+        await finishPreview.promise;
         return true;
     } }, {
-        name: "preview", describe: "Open a native preview", exposure: { native: true, code: true },
+        name: "preview", label: "Preview widget", describe: "Open a native preview", exposure: { native: true, code: true },
         argJsonSchema: { type: "object" }, returnJsonSchema: { type: "boolean" },
         codeWithoutBatch: true, requiresForeground: true,
     });
@@ -62,6 +75,11 @@ async function checkConversationUI(check) {
             }, ctx.signal)).approved;
             return approved;
         },
+    });
+    const fail = createTool({
+        name: "fail", describe: "Fixture operation failure", exposure: { native: false, code: true },
+        argSchema: z.object({}), returnSchema: z.boolean(),
+        handler() { throw new Error("fixture operation failed"); },
     });
     const view = document.createElement("div");
     document.body.append(view);
@@ -89,7 +107,7 @@ async function checkConversationUI(check) {
     };
     try {
         react.render(createElement(Assistant.Root, {
-            runtime: { scope: "concurrent-ui", toolMode: "code", tools: [PlaygroundTool, permission, preview],
+            runtime: { scope: "concurrent-ui", toolMode: "code", tools: [PlaygroundTool, permission, preview, fail],
                 provider, configs: [], skills: [], locale: "en" },
         }, createElement(Assistant.Content), createElement(Toaster)));
         await type("First conversation");
@@ -114,6 +132,10 @@ async function checkConversationUI(check) {
         check("background Chaty native preview waits for its own conversation", !nativePreviewOpened &&
             !section().textContent.includes("Allow website access?"));
         first.click();
+        await waitFor("the actual running operation", () => [...view.querySelectorAll("output")].some(output =>
+            output.textContent === "Running tool Preview widget"));
+        check("Code Mode preview shows the executing host tool", nativePreviewOpened);
+        finishPreview.resolve();
         await waitFor("approval after opening the foreground preview", () => named("Approve"));
         check("Chaty waits for the user's authorization after switching back", nativePreviewOpened && !approved);
         await click("Approve", () => named("Approve"));
@@ -123,6 +145,24 @@ async function checkConversationUI(check) {
         await click("Second conversation", () => named("Second conversation"));
         check("switching back restores the second conversation's draft and response",
             view.querySelector("textarea")?.value === "Second draft" && section().textContent.includes("Second reply completed"));
+
+        await click("New Chat");
+        const warnings = [];
+        const warn = console.warn;
+        console.warn = (...args) => { warnings.push(args); warn(...args); };
+        try {
+            await type("Tool error check");
+            await click("Send message", () => {
+                const send = button("Send message");
+                return send && !send.disabled && send;
+            });
+            await waitFor("recovery after a tool error", () => section()?.textContent.includes("Model recovered"));
+            check("Tool exceptions reach the model and console without toast or details in the transcript",
+                modelReceivedToolError && warnings.some(args => args.includes("[Chaty] Tool execution failed")) &&
+                !view.querySelector("[data-sonner-toast]") && !section().textContent.includes("fixture operation failed"));
+        } finally {
+            console.warn = warn;
+        }
 
         const initialGetAll = IDBObjectStore.prototype.getAll;
         let reads = 0;
@@ -243,6 +283,14 @@ window.runQA = async (proxyOrigin) => {
     check("codemode is the only tool schema", records[0].tools.map(tool => tool.name).join() === "codemode");
     const invocation = last.history.find(message => message.role === "tool")?.formatted.returns;
     check("code discovery and execution", invocation?.result?.answer === "ok" && invocation.result.discovery.results[0].path === "tools.echo");
+    const collision = await PlaygroundTool.handler({
+        code: "async () => { const skills = await skills.list(); return skills; }",
+    }, {
+        toolMode: "code", history: [],
+        tools: [{ ...allowed, name: "listSkills" }],
+    });
+    check("Code Mode explains namespace shadowing",
+        !collision.success && collision.error.includes("Rename the local variable") && collision.error.includes("skills namespace"));
     let files = {};
     let imageSent = false;
     let imageFinish;

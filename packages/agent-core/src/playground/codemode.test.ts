@@ -70,6 +70,20 @@ describe("Code Mode", () => {
         ).toBe(true);
     });
 
+    it("discovers the conversation file API only when that store is available", () => {
+        const catalog = createCatalog([read], false, true);
+        expect(catalog.search("fs").results.map(({ path }) => path)).toContain(
+            "fs.write",
+        );
+        expect(catalog.describe("fs").types).toContain("fs.read(path: string");
+        expect(catalog.describe("fs.write").types).toContain("Uint8Array");
+        expect(catalog.methods.has("fs.write")).toBe(false);
+        expect(() => createCatalog([read], false).describe("fs")).toThrow();
+        expect(catalog.search("metadata").results[0]?.path).toBe(
+            "ledger.getMetadata",
+        );
+    });
+
     it("collects every page when the script omits limit", async () => {
         const first = Array.from({ length: 1000 }, (_, i) => i);
         const getPage = async (input: unknown) => {

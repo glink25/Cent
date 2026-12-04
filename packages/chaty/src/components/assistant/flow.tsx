@@ -8,7 +8,12 @@ import type {
 } from "../../assistant";
 import { useI18n } from "./i18n";
 import { MessageBubble } from "./message";
-import { thoughtTail, toolLabel, type turnPreview } from "./turn-model";
+import {
+    operationLabel,
+    thoughtTail,
+    toolLabel,
+    type turnPreview,
+} from "./turn-model";
 
 export function Thought({ text }: { text: string }) {
     const { t } = useI18n();
@@ -82,7 +87,13 @@ export function Peek({
     );
     const thought =
         message?.role === "assistant" ? (message.formatted.thought ?? "") : "";
-    const action = activity?.name ? toolLabel(activity.name, tools) : undefined;
+    const action = activity?.operation
+        ? operationLabel(activity.operation, tools)
+        : activity?.name === "codemode"
+          ? undefined
+          : activity?.name
+            ? toolLabel(activity.name, tools)
+            : undefined;
     const phase = approval
         ? "approval"
         : fallback
@@ -93,7 +104,9 @@ export function Peek({
         : fallback ||
           (action
               ? `${t(phase === "preparing" ? "flowPreparing" : "flowExecuting")} ${action}`
-              : thoughtTail(thought) || t("flowThinking"));
+              : activity?.name === "codemode"
+                ? t("flowRunningCode")
+                : thoughtTail(thought) || t("flowThinking"));
     useEffect(() => {
         const update = () => {
             lastUpdate.current = Date.now();
@@ -169,7 +182,10 @@ export function PreviewStatus({
     const { t } = useI18n();
     const status = preview?.status ? t(preview.status) : "";
     const thinking = preview?.status === "flowThinking";
-    const shimmering = thinking || preview?.status === "flowRunningTool";
+    const shimmering =
+        thinking ||
+        preview?.status === "flowRunningTool" ||
+        preview?.status === "flowRunningCode";
     const tool = preview?.tool;
     const detail = preview?.completed
         ? `${t("flowDone")} ${preview.completed}`

@@ -601,7 +601,11 @@ function ScopedRoot({
                         const error = toolError(message);
                         if (error === undefined) continue;
                         reportedErrors.add(message);
-                        showError(error);
+                        console.warn(
+                            "[Chaty] Tool execution failed",
+                            message.formatted.name,
+                            error,
+                        );
                     }
                     if (chunk.contextStatus === "compacting")
                         deferredNotified = false;
@@ -632,6 +636,8 @@ function ScopedRoot({
                         chunk.activity?.messageId !==
                             lastChunk?.activity?.messageId ||
                         chunk.activeTool !== lastChunk?.activeTool ||
+                        chunk.activity?.operation?.path !==
+                            lastChunk?.activity?.operation?.path ||
                         chunk.contextStatus !== lastChunk?.contextStatus ||
                         !!chunk.contextEvent ||
                         (chunk.history.at(-1)?.role === "tool" &&
@@ -707,9 +713,7 @@ function ScopedRoot({
             try {
                 await session.rerunToolCall(messageIndex);
             } catch (error) {
-                toast.error(
-                    error instanceof Error ? error.message : String(error),
-                );
+                console.warn("[Chaty] Could not rerun tool", error);
             }
         },
         [readCurrentChat, runtime, selectedConfigId],

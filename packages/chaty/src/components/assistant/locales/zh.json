@@ -20,6 +20,7 @@
 	"flowExecuting": "正在执行",
 	"flowThinking": "正在思考",
 	"flowPreparingTool": "正在准备工具",
+	"flowRunningCode": "正在运行代码",
 	"flowRunningTool": "正在运行工具",
 	"flowApproval": "等待确认",
 	"flowElapsed": "已处理",

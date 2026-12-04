@@ -82,7 +82,30 @@ function schemaFor(tool: Tool, direction: "input" | "output") {
 const identifier = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const unsafe = new Set(["__proto__", "prototype", "constructor"]);
 
-export function createCatalog(tools: Tool[], allowWrites: boolean) {
+const fileMethods = {
+    "fs.list": "(): Promise<Array<{ path: string; bytes: number }>>",
+    "fs.read":
+        "(path: string, range?: {start: number; end?: number}): Promise<string>",
+    "fs.readBytes": "(path: string): Promise<Uint8Array>",
+    "fs.write":
+        "(path: string, data: string | Blob | ArrayBuffer | Uint8Array): Promise<{ path: string }>",
+    "fs.remove": "(path: string): Promise<{ path: string }>",
+};
+
+const fileDescriptions = {
+    "fs.list": "List files in the current conversation.",
+    "fs.read":
+        "Read UTF-8 text. Optional range uses zero-based UTF-16 indices and an exclusive end.",
+    "fs.readBytes": "Read binary file contents.",
+    "fs.write": "Create or replace a conversation file at a relative path.",
+    "fs.remove": "Remove a conversation file.",
+};
+
+export function createCatalog(
+    tools: Tool[],
+    allowWrites: boolean,
+    hasFiles = false,
+) {
     const methods = new Map<string, Tool>();
     for (const tool of tools) {
         if (["discover", "codemode", "playground"].includes(tool.name))
@@ -106,23 +129,58 @@ export function createCatalog(tools: Tool[], allowWrites: boolean) {
             throw new Error(`Duplicate Code Mode method: ${path}`);
         methods.set(path, tool);
     }
+    const capabilities = new Map(
+        [...methods].map(([path, tool]) => [
+            path,
+            {
+                description: tool.describe,
+                aliases: `${tool.name} ${tool.label ?? ""}`,
+                signature: () => {
+                    const input =
+                        tool.inputJsonSchema ?? schemaFor(tool, "input");
+                    const output =
+                        tool.outputJsonSchema ?? schemaFor(tool, "output");
+                    const parameters = input ? `input: ${typeFrom(input)}` : "";
+                    const pagination = ["query", "listLedgerObjects"].includes(
+                        tool.name,
+                    )
+                        ? " Omitting limit collects all matching pages. Supply limit for an explicit page."
+                        : "";
+                    return `${path}(${parameters}): Promise<${typeFrom(output)}>
+${tool.describe}${pagination}`;
+                },
+            },
+        ]),
+    );
+    if (hasFiles)
+        for (const path of Object.keys(
+            fileMethods,
+        ) as (keyof typeof fileMethods)[]) {
+            const description = fileDescriptions[path];
+            capabilities.set(path, {
+                description,
+                aliases: "files file system 文件 读写",
+                signature: () => `${path}${fileMethods[path]}
+${description}`,
+            });
+        }
     return {
         methods,
         search(query: unknown) {
             if (typeof query !== "string")
                 throw new Error("Expected a search string");
             const terms = query.toLowerCase().trim().split(/\s+/);
-            const matches = [...methods]
+            const matches = [...capabilities]
                 .map(([path, tool]) => {
                     const text =
-                        `${path} ${tool.label ?? ""} ${tool.describe}`.toLowerCase();
+                        `${path} ${tool.aliases} ${tool.description}`.toLowerCase();
                     const [connector, method] = path.split(".");
                     return {
                         path,
                         connector,
                         method,
                         kind: "method" as const,
-                        description: tool.describe,
+                        description: tool.description,
                         score: terms.filter((term) => text.includes(term))
                             .length,
                     };
@@ -140,30 +198,19 @@ export function createCatalog(tools: Tool[], allowWrites: boolean) {
         describe(target: unknown) {
             if (typeof target !== "string")
                 throw new Error("Expected a capability path");
-            const selected = [...methods].filter(
+            const selected = [...capabilities].filter(
                 ([path]) => path === target || path.startsWith(target + "."),
             );
             if (!selected.length)
                 throw new Error(`Unknown Code Mode capability: ${target}`);
             const types = selected
-                .map(([path, tool]) => {
-                    const inputs =
-                        tool.inputJsonSchema ?? schemaFor(tool, "input");
-                    const output =
-                        tool.outputJsonSchema ?? schemaFor(tool, "output");
-                    const pagination = ["query", "listLedgerObjects"].includes(
-                        tool.name,
-                    )
-                        ? " Omitting limit collects all matching pages. Supply limit for an explicit page."
-                        : "";
-                    return `${path}(input: ${typeFrom(inputs)}): Promise<${typeFrom(output)}>\n${tool.describe}${pagination}`;
-                })
+                .map(([, entry]) => entry.signature())
                 .join("\n\n");
-            const method = methods.get(target);
+            const method = capabilities.get(target);
             return {
                 path: target,
                 kind: method ? "method" : "connector",
-                ...(method ? { description: method.describe } : {}),
+                ...(method ? { description: method.description } : {}),
                 types,
             };
         },

@@ -20,6 +20,7 @@
 	"flowExecuting": "Running",
 	"flowThinking": "Thinking",
 	"flowPreparingTool": "Preparing tool",
+	"flowRunningCode": "Running code",
 	"flowRunningTool": "Running tool",
 	"flowApproval": "Waiting for approval",
 	"flowElapsed": "Elapsed",

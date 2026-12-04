@@ -180,7 +180,10 @@ export type ProviderToolCall = {
     thoughtSignature?: string;
 };
 
+export type ToolActivity = { name: string; path: string };
+
 export type RunActivity = {
+    operation?: ToolActivity;
     phase: "thinking" | "answering" | "preparing" | "executing";
     messageId?: string;
     callId?: string;
@@ -251,6 +254,7 @@ export type ToolMode = "code" | "direct";
 export type ToolExposure = { code: boolean; native: boolean };
 
 export type ToolContext = {
+    reportToolActivity?: (operation: ToolActivity) => () => void;
     waitForForeground?: (signal?: AbortSignal) => Promise<void>;
     toolMode?: ToolMode;
     playgroundFiles?: import("../playground/files").PlaygroundFileStore;
