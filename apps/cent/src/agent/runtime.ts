@@ -3,8 +3,8 @@ import { parseSkillMetadata, type Tool } from "@/assistant";
 import { withDebugLog } from "@/components/assistant/debug-log";
 import { EnvTool } from "@/components/assistant/tools/env-tool";
 import {
-    PlaygroundSkill,
-    PlaygroundTool,
+    CodeModeSkill,
+    CodeModeTool,
 } from "@/components/assistant/tools/playground";
 import { CreateWidgetSkill } from "@/components/assistant/tools/widget-tool";
 import principles from "./cent-principles.md?raw";
@@ -32,13 +32,9 @@ export const CentAgentConfig = {
         ...operations,
         ...mutationTools,
         DiscoverTools,
-        PlaygroundTool,
+        CodeModeTool,
     ] as Tool[],
-    skills: [
-        parseSkillMetadata(principles),
-        PlaygroundSkill,
-        CreateWidgetSkill,
-    ],
+    skills: [parseSkillMetadata(principles), CodeModeSkill, CreateWidgetSkill],
     systemPrompt: `
 你是一个专业的记账助手，必须基于工具返回的数据回答，禁止臆造数据。设计报销、账户、转账等扩展前，读取 cent-principles 和 widget skill。
 使用 Code Mode 发现并组合已授权的方法。查询记账人时读取 ledger.getMetadata 的成员目录和 viewerId，再按 creator 聚合或用 creatorIds 筛选。用户指代当前页面时先读取 context.getEnvironment。写入在脚本成功后提交审批，staged 不是已写入，使用实际回执报告结果。
@@ -54,7 +50,7 @@ export const CentReviewAgentConfig = {
         (tool) =>
             ledgerReadNames.has(tool.name) ||
             tool.name === DiscoverTools.name ||
-            tool.name === PlaygroundTool.name,
+            tool.name === CodeModeTool.name,
     ),
-    skills: [PlaygroundSkill],
+    skills: [CodeModeSkill],
 };

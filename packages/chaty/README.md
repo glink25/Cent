@@ -2,7 +2,7 @@
 
 Standalone AI chat frontend. The app owns the chat UI, assistant core,
 conversation persistence, native `listSkills` / `loadSkill` tools, and the
-sandboxed `playground` tool.
+sandboxed `codemode` tool.
 
 The host owns model credentials, real API requests, injected tools, and injected
 skills.
@@ -16,7 +16,7 @@ This also applies to custom `Provider` implementations used with `createSession`
 
 - Tool observations default to 12,000 serialized characters. Oversized results
   return valid JSON with `truncated`, execution status, a preview and a stable
-  reference. This is a display limit, not an execution failure. `readConversation`
+  reference. This is a display limit, not an execution failure. `conversation.search({ mode: "read", ... })`
   reads original `raw`, `returns`, `errors`, `params` or assistant `tools` fields
   in pages (4,000 characters by default, maximum 8,000). Original records stay
   available until the conversation is deleted. Code-mode internal RPC results
@@ -363,7 +363,7 @@ input:
 ```
 
 ```xml
-<tool>{"name":"playground","params":{"code":"export default async function () { return await tools.echo({ text: 'from playground' }); }"}}</tool>
+<tool>{"name":"codemode","params":{"code":"async () => { return await tools.echo({ text: 'from Code Mode' }); }"}}</tool>
 ```
 
 ## Build
@@ -385,9 +385,9 @@ Set `runtime.copyText` in a direct React embed or `HostBridge.copyText` in a sta
 
 Set `runtime.saveFile` or `HostBridge.saveFile` if the embedding host handles file saving. It receives a `File` and resolves to `"saved"` or `"cancelled"`, or rejects on failure. Without a callback, Chaty initiates a Blob download in the browser or WebView. Native hosts that handle the bytes advertise `saveFileSupport` and respond to the optional `saveFile` bridge message.
 
-`/playground` exposes `createPlaygroundTool` and `PlaygroundSkill`. The host must authorize actual RPC operations; tool exposure is not an authorization boundary. Native tools returning `{kind: "toolImage", mimeType, data}` can deliver supported Base64 images to the Provider without keeping bytes in persisted tool observations.
+`/playground` exposes `createCodeModeTool` and `CodeModeSkill`. The host must authorize actual RPC operations; tool exposure is not an authorization boundary. Native tools returning `{kind: "toolImage", mimeType, data}` can deliver supported Base64 images to the Provider without keeping bytes in persisted tool observations.
 
-Inside a `MainAssistant` conversation, Playground provides asynchronous `fs.list()`, `fs.read(path, range?)`, `fs.readBytes(path)`, `fs.write(path, data)`, and `fs.remove(path)`. Writes take UTF-8 strings, Blob, ArrayBuffer, or Uint8Array. Edit text by reading, updating the string in JavaScript, and writing it back. Text ranges use zero-based UTF-16 offsets with an exclusive end. Relative paths support up to 64 current files, 5 MiB per file, and 10 MiB total. To let the user download a file, link it in the final reply, e.g. `[Download report](chatyfile:///reports/report.md)`. Chaty resolves it from that reply’s file checkpoint. Uploaded files remain available separately through `getFile()`.
+Inside a `MainAssistant` conversation, Playground provides asynchronous `fs.list()`, `fs.read(path, range?)`, `fs.readBytes(path)`, `fs.write(path, data)`, and `fs.remove(path)`. Writes take UTF-8 strings, Blob, ArrayBuffer, or Uint8Array. Edit text by reading, updating the string in JavaScript, and writing it back. Text ranges use zero-based UTF-16 offsets with an exclusive end. Relative paths support up to 64 current files, 5 MiB per file, and 10 MiB total. To let the user download a file, link it in the final reply, e.g. `[Download report](chatyfile:///reports/report.md)`. Chaty resolves it from that reply’s file checkpoint. Uploaded files are available inside Code Mode through `conversation.search({ mode: "attachment", index })`.
 
 Drafts are saved with local conversations; branching uses the file snapshot associated with the chosen reply. To keep source out of tool observations, pass a draft directly from `await fs.read(path)` to a host tool inside Playground, then return only the receipt. Hosts using the headless session may supply their own `PlaygroundFileStore`.
 

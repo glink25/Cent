@@ -1,2 +1,2 @@
-export { PlaygroundSkill } from "@glink25/agent-core/playground";
-export { PlaygroundTool } from "./tool";
+export { CodeModeSkill } from "@glink25/agent-core/playground";
+export { CodeModeTool } from "./tool";

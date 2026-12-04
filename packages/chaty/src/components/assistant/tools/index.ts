@@ -1,10 +1,10 @@
 import type { SkillInput, Tool } from "../../../assistant";
-import { PlaygroundSkill, PlaygroundTool } from "./playground";
+import { CodeModeSkill, CodeModeTool } from "./playground";
 import { ShellAIProvider } from "./provider";
 
 export const AiChatConfig = {
-    tools: [PlaygroundTool] as Tool[],
-    skills: [PlaygroundSkill] as SkillInput[],
+    tools: [CodeModeTool] as Tool[],
+    skills: [CodeModeSkill] as SkillInput[],
     provider: ShellAIProvider,
     configs: [],
     presetPrompts: [],

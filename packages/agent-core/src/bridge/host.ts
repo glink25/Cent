@@ -230,6 +230,11 @@ export function createHostTool(
         inputJsonSchema: tool.argJsonSchema,
         outputJsonSchema: tool.returnJsonSchema,
         codeWithoutBatch: tool.codeWithoutBatch,
+        codeApproval: requiresAuthorization(tool)
+            ? "authorization"
+            : tool.requiresForeground
+              ? "foreground"
+              : undefined,
         ...(tool.name === "nativeFetch"
             ? { codePath: "network.fetch", codeWithoutBatch: true }
             : {}),
@@ -405,9 +410,11 @@ export function adaptHostRuntime(
         }),
         tools: [
             ...fallback.tools.map((tool) => {
-                if (!host.endBatch || tool.name !== "playground") return tool;
+                if (!host.endBatch || tool.name !== "codemode") return tool;
                 return {
                     ...tool,
+                    codeBatchWrites:
+                        Boolean(finishBatch) || tool.codeBatchWrites,
                     returnSchema: finishBatch ? z.unknown() : tool.returnSchema,
                     handler: async (params: unknown, context: ToolContext) => {
                         const batchId = createRequestId();

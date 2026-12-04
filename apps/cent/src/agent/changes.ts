@@ -333,12 +333,12 @@ export function createChangeBatch(context: ToolContext) {
     const patches = new Map<string, Patch>();
     const batch: StagedBatch = {
         stage(prepare) {
-            if (closed) throw new Error("The playground write batch is closed");
+            if (closed) throw new Error("The Code Mode write batch is closed");
             const next = tail.then(async () => {
                 context.signal?.throwIfAborted();
                 if (++staged > 100)
                     throw new Error(
-                        "A playground batch can stage at most 100 write requests",
+                        "A Code Mode batch can stage at most 100 write requests",
                     );
                 if (!initial) {
                     const owner = await currentScope();
@@ -370,7 +370,7 @@ export function createChangeBatch(context: ToolContext) {
                 }
                 if (patches.size > 100)
                     throw new Error(
-                        "A playground batch can change at most 100 targets",
+                        "A Code Mode batch can change at most 100 targets",
                     );
                 return {
                     status: "staged",
@@ -384,7 +384,7 @@ export function createChangeBatch(context: ToolContext) {
             closed = true;
             await tail;
             if (!initial || !patches.size) return undefined;
-            return submitChange(ctx, initial.owner, "playground", "batch", {
+            return submitChange(ctx, initial.owner, "codemode", "batch", {
                 patches: [...patches.values()],
                 alwaysAsk: true,
             });
@@ -410,7 +410,7 @@ export async function proposeChange(
     if (ctx.surface === "code") {
         const batch = ctx.resources?.get(batchKey) as StagedBatch | undefined;
         if (!batch)
-            throw new Error("Writes require a host-managed playground batch");
+            throw new Error("Writes require a host-managed Code Mode batch");
         return batch.stage(prepare);
     }
     const owner = await currentScope();

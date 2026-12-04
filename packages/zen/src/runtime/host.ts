@@ -41,7 +41,7 @@ export async function loadRuntime(host: ZenRuntimeHost) {
             tools: init.aiTools
                 .filter(
                     (tool) =>
-                        tool.effect !== "write" || tool.name === "playground",
+                        tool.effect !== "write" || tool.name === "codemode",
                 )
                 .map((tool) =>
                     createHostTool(

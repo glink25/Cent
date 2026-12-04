@@ -1,9 +1,9 @@
 ---
-name: playground
+name: code-mode
 description: Run JavaScript, create downloadable conversation files (including images), and invoke host operations.
 ---
 
-In Chaty Code Mode, call `codemode({code})` with an async JavaScript arrow function, such as `async () => { return await codemode.search("ledger"); }`. Use `codemode.describe(path)` for focused types, then await the namespaced operation. `getFile(index)` provides a conversation File by its original one-based index.
+In Chaty Code Mode, call `codemode({code})` with an async JavaScript arrow function, such as `async () => { return await codemode.search("ledger"); }`. Use `codemode.describe(path)` for focused types, then await the namespaced operation. `conversation.search({ mode: "search" })` lists recent messages and uploads. Read an upload inside a script with `(await conversation.search({ mode: "attachment", index: 1 })).file`. Use mode `inspectImage` to ask the image model a question about an upload.
 
 In Chaty conversations, use relative paths with letters, numbers, underscores, dots, hyphens and slash-separated folders. Use await fs.list(), await fs.read(path, {start, end}) for text (optional zero-based UTF-16 range, end exclusive), await fs.readBytes(path) for a Uint8Array, and await fs.remove(path). Call await fs.write(path, data) with a string for UTF-8 text or a Blob, ArrayBuffer, or Uint8Array for binary files. To edit text, read it, modify the string in JavaScript, then write it back. Files are available across turns.
 

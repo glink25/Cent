@@ -19,6 +19,7 @@ export const browserFetchTool = createTool({
     effect: "write",
     exposure: { native: true, code: true },
     codeWithoutBatch: true,
+    codeApproval: "authorization",
     argSchema: z.strictObject({
         url: z.url().max(4096),
         method: z.enum(["GET", "HEAD", "POST"]).default("GET"),

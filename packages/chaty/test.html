@@ -315,7 +315,7 @@
       <code>tool_calls</code> chunk (simulating a real model API):
     </p>
     <pre>&lt;tool&gt;{"name":"sumNumbers","params":{"values":[1,2,3]}}&lt;/tool&gt;</pre>
-    <pre>&lt;tool&gt;{"name":"playground","params":{"code":"export default async function () { return await tools.echo({ text: 'from playground' }); }"}}&lt;/tool&gt;</pre>
+    <pre>&lt;tool&gt;{"name":"codemode","params":{"code":"async () => { return await tools.echo({ text: 'from Code Mode' }); }"}}&lt;/tool&gt;</pre>
 
     <h2>Skill Debug</h2>
     <pre>&lt;tool&gt;{"name":"listSkills","params":{}}&lt;/tool&gt;</pre>

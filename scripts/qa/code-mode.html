@@ -4,7 +4,7 @@
 <script type="module">
 import { runSafe } from "/packages/agent-core/src/sandbox/safe.ts";
 import runWidget from "/apps/cent/src/components/widget/core/runner.ts";
-import { PlaygroundTool } from "/packages/agent-core/src/playground/tool.ts";
+import { CodeModeTool } from "/packages/agent-core/src/playground/tool.ts";
 import { createSession } from "/packages/agent-core/src/assistant/session.ts";
 import { createTool } from "/packages/agent-core/src/assistant/tooling.ts";
 import { z } from "/packages/agent-core/node_modules/zod/index.js";
@@ -115,7 +115,7 @@ async function checkConversationUI(check) {
     };
     try {
         react.render(createElement(Assistant.Root, {
-            runtime: { scope: "concurrent-ui", toolMode: "code", tools: [PlaygroundTool, permission, preview, fail],
+            runtime: { scope: "concurrent-ui", toolMode: "code", tools: [CodeModeTool, permission, preview, fail],
                 provider, configs: [], skills: [], locale: "en" },
         }, createElement(Assistant.Content), createElement(Toaster)));
         await type("First conversation");
@@ -298,13 +298,13 @@ window.runQA = async (proxyOrigin) => {
                 : { answer: "done", finishReason: "stop" };
         })()), { abort() {} });
     } };
-    const session = createSession({ toolMode: "code", tools: [PlaygroundTool, allowed], skills: [], provider });
+    const session = createSession({ toolMode: "code", tools: [CodeModeTool, allowed], skills: [], provider });
     let last;
     for await (const item of await session({ message: "Try the tool" })) last = item;
     check("codemode is the only tool schema", records[0].tools.map(tool => tool.name).join() === "codemode");
     const invocation = last.history.find(message => message.role === "tool")?.formatted.returns;
     check("code discovery and execution", invocation?.result?.answer === "ok" && invocation.result.discovery.results[0].path === "tools.echo");
-    const collision = await PlaygroundTool.handler({
+    const collision = await CodeModeTool.handler({
         code: "async () => { const skills = await skills.list(); return skills; }",
     }, {
         toolMode: "code", history: [],
@@ -328,16 +328,19 @@ window.runQA = async (proxyOrigin) => {
                 startedImage = true;
                 reply = { answer: "", finishReason: "tool_calls", toolCalls: [{
                     id: "image-test", name: "codemode", params: { code: `async () => {
-                        const image = getFile(1);
+                        const { matches } = await conversation.search({mode: "search", query: "source.png"});
+                        const source = matches[0];
+                        const original = await conversation.search({mode: "read", messageId: source.messageId});
+                        const { file: image } = await conversation.search({mode: "attachment", index: source.attachments[0].index});
                         await fs.write("chart.png", image);
                         await fs.write("notes.txt", "draft");
                         await fs.write("notes.txt", "final");
                         const before = await fs.list();
                         const bytes = await fs.readBytes("chart.png");
                         const notes = await fs.read("notes.txt");
-                        const interpretation = await attachments.inspectImage({index: 1, question: "Inspect this image"});
+                        const { answer: interpretation } = await conversation.search({mode: "inspectImage", index: 1, question: "Inspect this image"});
                         await fs.remove("notes.txt");
-                        return {before, count: bytes.length, notes, interpretation};
+                        return {before, count: bytes.length, notes, interpretation, original: original.text};
                     }` },
                 }] };
             }
@@ -345,13 +348,14 @@ window.runQA = async (proxyOrigin) => {
         },
     };
     const visionSession = createSession({
-        toolMode: "code", tools: [PlaygroundTool], skills: [], provider: visionProvider,
+        toolMode: "code", tools: [CodeModeTool], skills: [], provider: visionProvider,
         playgroundFiles: { read: () => files, update: apply => { files = apply(files); } },
     });
     const png = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jxXcAAAAASUVORK5CYII="), c => c.charCodeAt(0));
     const image = new File([png], "source.png", { type: "image/png" });
     for await (const item of await visionSession({ message: "Inspect this image", assets: [image] })) imageFinish = item;
     const imageResult = imageFinish.history.find(message => message.role === "tool")?.formatted.returns?.result;
+    check("Code Mode searches upload metadata and reads its original message", imageResult?.original === "Inspect this image");
     check("uploaded image reaches the vision provider from Code Mode", imageSent && imageResult?.interpretation === "Vision response");
     check("sandbox file operations preserve binary and text data", imageResult?.count === png.length && imageResult?.notes === "final" &&
         imageResult?.before.length === 2 && !Object.hasOwn(files, "notes.txt") && files["chart.png"]?.type === "image/png");

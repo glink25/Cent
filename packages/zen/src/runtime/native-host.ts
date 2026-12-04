@@ -4,10 +4,7 @@ import {
     getIosNativeHost,
 } from "@glink25/agent-core/bridge/native-host";
 import type { AIChatInitPayload } from "@glink25/agent-core/bridge/types";
-import {
-    PlaygroundSkill,
-    PlaygroundTool,
-} from "@glink25/agent-core/playground";
+import { CodeModeSkill, CodeModeTool } from "@glink25/agent-core/playground";
 import type { ZenRuntimeHost } from "./types";
 
 const nativeHost = () => getAndroidNativeHost() ?? getIosNativeHost();
@@ -48,7 +45,7 @@ export function getNativeZenHost(): ZenRuntimeHost | undefined {
                     changeSupport: false,
                     writeBatchSupport: false,
                 },
-                { tools: [PlaygroundTool], skills: [PlaygroundSkill] },
+                { tools: [CodeModeTool], skills: [CodeModeSkill] },
             );
         },
         async getZenStart(params) {

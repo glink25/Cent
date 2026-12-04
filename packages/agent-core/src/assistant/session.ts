@@ -1,14 +1,15 @@
 /// <reference path="../raw.d.ts" />
 
 import { z } from "zod";
+import { createCatalog } from "../playground/catalog";
 import {
     compressionBoundaries,
     contextProjection,
+    createConversationSearch,
     ensureMessageIds,
     estimateContextTokens,
     inputBudget,
     isContextLimitError,
-    ReadConversationTool,
     validContextState,
 } from "./context";
 import { prepareContext } from "./context-manager";
@@ -151,23 +152,8 @@ export function createSession({
     directTools?: readonly string[];
 }): Session {
     const incomingHistory = ensureMessageIds(cloneHistory(history));
-    const baseTools: Tool<any, any>[] = tools.map((tool) =>
-        toolMode === "code" && tool.name === "playground"
-            ? {
-                  ...tool,
-                  name: "codemode",
-                  describe:
-                      'Execute one JavaScript function passed in the code string. Example: async () => (await codemode.search("ledger")).results.map(x => x.path). Await tools inside the function and return a concise result.',
-                  argSchema: z.strictObject({
-                      code: z
-                          .string()
-                          .min(1)
-                          .describe(
-                              'JavaScript function expression such as async () => { return await codemode.describe("ledger.queryBills"); }. No Markdown or export statement.',
-                          ),
-                  }),
-              }
-            : tool,
+    const baseTools = tools.map((tool) =>
+        tool.name === "codemode" ? { ...tool } : tool,
     );
 
     const resolvedSkills: ResolvedSkill[] = (skills ?? []).map((s) => {
@@ -227,25 +213,6 @@ export function createSession({
             signal?.removeEventListener("abort", abort);
         }
     }
-    const inspectImage = createTool({
-        name: "inspectImage",
-        describe:
-            "Inspect a conversation image by its original attachment number with the vision model.",
-        exposure: { native: true, code: true },
-        argSchema: z.object({
-            index: z.number().int().positive(),
-            question: z.string().min(1).max(2000),
-        }),
-        returnSchema: z.string(),
-        async handler({ index, question }, { history, signal }) {
-            const asset = history.flatMap((entry) =>
-                entry.role === "user" ? (entry.assets ?? []) : [],
-            )[index - 1];
-            if (!asset?.type.startsWith("image/"))
-                throw new Error("Image attachment not found");
-            return inspectAsset(asset, question, signal);
-        },
-    });
     const readBillImage = baseTools.find(
         (tool) => tool.name === "readBillAttachment" && tool.exposure?.code,
     );
@@ -293,8 +260,9 @@ export function createSession({
         ...baseTools,
         listSkillsTool,
         loadSkillTool,
-        ReadConversationTool,
-        inspectImage,
+        ...(baseTools.some((tool) => tool.name === "codemode")
+            ? [createConversationSearch(inspectAsset)]
+            : []),
         ...(inspectBillImage ? [inspectBillImage] : []),
         ...(resolveReferences ? [referenceTool(resolveReferences)] : []),
     ];
@@ -322,11 +290,12 @@ export function createSession({
             id: "chaty-system",
             raw:
                 toolMode === "code"
-                    ? getInitialSystemPrompt("code") +
+                    ? getInitialSystemPrompt() +
                       `
 
-Code Mode: call codemode with {"code":"async () => { return await codemode.describe('ledger.queryBills'); }"}. This sends JavaScript, not TypeScript. Each call is a fresh execution; variables do not carry over. Await every operation. Namespaces such as skills, ledger, fs and codemode are already provided. Use distinct local variables, for example const availableSkills = await skills.list(). Return data explicitly. The tool message normally wraps the execution as {"result":{"success":true,"result":...}}; a failed script returns {"result":{"success":false,"error":"..."}}. If a host returns a change receipt, use it to check whether writes were applied.
-Use codemode.search("keyword") for unknown capabilities and codemode.describe("namespace.method") for their argument and result contracts. Use an exact namespaced method once its contract is known. Use skills.list() and skills.load({ id: "playground" }) to load execution guidance, and conversation.read for stored results. Use getFile(index) for uploaded files and fs for conversation files when available. Summarize, sample or aggregate large host results in JavaScript before returning. On failure, use the error to correct the specific call. Do not replay committed writes.`
+Code Mode executes JavaScript in a fresh isolated Worker. Variables do not carry over. The codemode tool description lists the exact host namespaces available in this conversation. Use distinct local variable names and await every host operation. Use codemode.search("task") when the method is unknown and codemode.describe("namespace.method") when a full signature is needed. Call a known method directly.
+Use JavaScript built-ins and Worker APIs such as Date, Blob, Uint8Array, and TextEncoder. Feature-detect optional APIs such as OffscreenCanvas. Packages, imports, Node.js APIs, the page DOM, browser storage, and direct network requests are unavailable. For network requests use the advertised host method. Use conversation.search for messages, archived results and uploads. Read uploaded file bytes inside the script. Use the advertised fs methods if conversation storage is available.
+Return a concise value. The tool message wraps the execution as {"result":{"success":true,"result":...}} or {"result":{"success":false,"error":"..."}}. Use the error to correct the specific call and the host's change receipt to verify changes. Do not replay committed writes.`
                     : getInitialSystemPrompt(),
         },
     );
@@ -344,6 +313,15 @@ Use codemode.search("keyword") for unknown capabilities and codemode.describe("n
                 tool.name === "codemode" ||
                 kept.has(tool.name)),
     );
+    const codeTool = nativeTools.find((tool) => tool.name === "codemode");
+    if (codeTool) {
+        codeTool.describe = createCatalog(
+            runtimeTools,
+            Boolean(codeTool.codeBatchWrites),
+            Boolean(playgroundFiles),
+            Boolean(authorizeTool),
+        ).introduction();
+    }
     const nativeToolMap = new Map(nativeTools.map((tool) => [tool.name, tool]));
 
     const next = ((input: NextInput) => {

@@ -1,3 +1,4 @@
+import { createCatalog } from "@glink25/agent-core/playground/catalog";
 import { z } from "zod";
 import { CentAgentConfig } from "@/agent/runtime";
 import { createTool, executeToolCall, type Tool } from "@/assistant";
@@ -25,6 +26,19 @@ const readDocs = createTool({
     },
 });
 const tools = [...CentAgentConfig.tools, readDocs] as Tool[];
+const codeMode = tools.find((tool) => tool.name === "codemode");
+if (codeMode) {
+    const index = tools.indexOf(codeMode);
+    tools[index] = {
+        ...codeMode,
+        describe: createCatalog(
+            tools,
+            Boolean(codeMode.codeBatchWrites),
+            false,
+            false,
+        ).introduction(),
+    };
+}
 export function getToolList() {
     return buildToolList(
         tools.filter((t) => t.exposure?.native),
@@ -52,6 +66,7 @@ export async function callTool(
             signal,
             surface: "native",
             source: "webmcp",
+            toolMode: "code",
         },
     );
     if (result.formatted.errors !== undefined)
