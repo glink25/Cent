@@ -68,13 +68,11 @@ export function codeModeTerminal(value: unknown) {
     return result.success ? result.data.terminal : undefined;
 }
 
-async function* executeWithActivity(
+function executeWithActivity(
     tools: Map<string, Tool>,
     call: ProviderToolCall,
     context: ToolContext,
-    preview: (operation: ToolActivity) => TurnResult,
-): AsyncGenerator<TurnResult, ToolMessage> {
-    if (call.name !== "codemode") return executeToolCall(tools, call, context);
+) {
     let next = Promise.withResolvers<void>();
     let operation: ToolActivity | undefined;
     let complete = false;
@@ -102,12 +100,16 @@ async function* executeWithActivity(
         next.resolve();
     };
     void execution.then(finish, finish);
-    while (!complete) {
-        await next.promise;
-        next = Promise.withResolvers<void>();
-        if (!complete && operation) yield preview(operation);
-    }
-    return execution;
+    return {
+        execution,
+        async *updates() {
+            while (!complete) {
+                await next.promise;
+                next = Promise.withResolvers<void>();
+                if (!complete && operation) yield operation;
+            }
+        },
+    };
 }
 
 export function createSession({
@@ -708,36 +710,48 @@ Use codemode.search("keyword") for unknown capabilities and codemode.describe("n
                         };
                         const started = Date.now();
                         const context = ctx(call);
-                        const result: ToolMessage = ended
-                            ? {
-                                  role: "tool",
-                                  raw: "Turn already ended",
-                                  formatted: {
-                                      name: call.name,
-                                      params: call.params,
-                                      errors: {
-                                          message:
-                                              "Turn already ended; call was not executed",
-                                      },
-                                  },
-                              }
-                            : yield* executeWithActivity(
-                                  nativeToolMap,
-                                  call,
-                                  context,
-                                  (snapshot) => ({
-                                      history: [...working],
-                                      status: "running",
-                                      activeTool: snapshot.name,
-                                      activity: {
-                                          phase: "executing",
-                                          callId: call.id,
-                                          name: call.name,
-                                          operation: snapshot,
-                                          messageId: finalMessage.id,
-                                      },
-                                  }),
-                              );
+                        let result: ToolMessage;
+                        if (ended) {
+                            result = {
+                                role: "tool",
+                                raw: "Turn already ended",
+                                formatted: {
+                                    name: call.name,
+                                    params: call.params,
+                                    errors: {
+                                        message:
+                                            "Turn already ended; call was not executed",
+                                    },
+                                },
+                            };
+                        } else if (call.name === "codemode") {
+                            const tracked = executeWithActivity(
+                                nativeToolMap,
+                                call,
+                                context,
+                            );
+                            for await (const operation of tracked.updates()) {
+                                yield {
+                                    history: [...working],
+                                    status: "running",
+                                    activeTool: operation.name,
+                                    activity: {
+                                        phase: "executing",
+                                        callId: call.id,
+                                        name: call.name,
+                                        operation,
+                                        messageId: finalMessage.id,
+                                    },
+                                };
+                            }
+                            result = await tracked.execution;
+                        } else {
+                            result = await executeToolCall(
+                                nativeToolMap,
+                                call,
+                                context,
+                            );
+                        }
                         retainToolImage(result);
                         result.id = createAgentId();
                         result.formatted.id = call.id;
