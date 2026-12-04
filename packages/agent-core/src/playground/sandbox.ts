@@ -143,17 +143,6 @@ function createWorkerCode(whiteList: API[], inject?: string): string {
     `;
 }
 
-export function createWorkerBootstrap(whiteList: API[], inject?: string) {
-    const blob = new Blob([createWorkerCode(whiteList, inject)], {
-        type: "application/javascript",
-    });
-    const url = URL.createObjectURL(blob);
-    return {
-        spawn: () => new Worker(url, { type: "module" }),
-        dispose: () => URL.revokeObjectURL(url),
-    };
-}
-
 /**
  * @description 使用web worker+proxy、with等创建一个简单沙盒运行环境，并且注入一些自定义js代码
  */
@@ -163,26 +152,15 @@ export default function createSandBox(
     transferable?: Array<{ index: number; file: File }>,
     onHostCall?: (name: string, params: unknown) => Promise<unknown>,
 ) {
-    const bootstrap = createWorkerBootstrap(whiteList, inject);
-    return createWorkerSession(
-        bootstrap.spawn,
-        transferable,
-        onHostCall,
-        bootstrap.dispose,
-    );
-}
-
-export function createWorkerSession(
-    spawn: () => Worker,
-    transferable?: Array<{ index: number; file: File }>,
-    onHostCall?: (name: string, params: unknown) => Promise<unknown>,
-    releaseBootstrap?: () => void,
-) {
     let worker: Worker | null = null;
+    const workerCode = createWorkerCode(whiteList, inject);
+    const blob = new Blob([workerCode], { type: "application/javascript" });
+    const workerUrl = URL.createObjectURL(blob);
 
     const initWorker = () => {
         if (!worker) {
-            worker = spawn();
+            // 关键：必须指定 type 为 'module'
+            worker = new Worker(workerUrl, { type: "module" });
             // Transmit transferable data immediately after creation
             if (transferable) {
                 worker.postMessage({ type: "init", transferable });
@@ -206,7 +184,8 @@ export function createWorkerSession(
                 const w = initWorker();
                 let settled = false;
                 const onAbort = () => {
-                    cleanup();
+                    settled = true;
+                    disarm();
                     w.terminate();
                     worker = null;
                     reject(signal?.reason ?? new Error("Aborted"));
@@ -305,7 +284,7 @@ export function createWorkerSession(
                 worker.terminate();
                 worker = null;
             }
-            releaseBootstrap?.();
+            URL.revokeObjectURL(workerUrl);
         },
     };
 }

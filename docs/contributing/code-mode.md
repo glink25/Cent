@@ -23,7 +23,6 @@ Run `node scripts/qa/run-code-mode.mjs` from the Web repo after installing depen
 
 The Chromium production-build probe passed storage isolation, cancellation, file-store upgrade, statement import, cookie omission and large-response checks. One 35-sample run measured p95 startup at 2.9 ms for the existing Worker, 6.7 ms for Safe and 3.6 ms for the warmed Fast frame. The standalone minified and gzipped modules were 2,489 bytes for the existing Worker and 2,685 bytes for the shared candidate. This run did not meet the agreed performance gate for either candidate.
 
-
-Fast now uses a Dedicated Worker with the same bootstrap and permissions as the current Widget runner. It keeps at most one unused Worker ready and terminates every Worker after executing widget code. A production-build Chromium probe with 1,000 bills measured p95 at 4.7 ms for the current runner and 2.8 ms for Fast. The standalone gzip size increased from 2,448 to 2,721 bytes, which exceeds the 5% regression limit. The Widget entry point continues to use the current runner.
+Web widgets use the Cent 3.1 Widget v2 runner. Each render or event creates a Dedicated Worker and terminates it when the operation finishes.
 
 Chaty stores the conversation list and per-conversation records in `chaty-v1`. Each loaded conversation owns its own draft, files, model stream and approval queue. The browser probe also covers switching while a native preview is waiting and displaying a single toast for a storage read failure.

@@ -3,8 +3,7 @@
 <body>
 <script type="module">
 import { runSafe } from "/packages/agent-core/src/sandbox/safe.ts";
-import { createFastSandbox } from "/packages/agent-core/src/sandbox/fast.ts";
-import createSandbox from "/packages/agent-core/src/playground/sandbox.ts";
+import runWidget from "/apps/cent/src/components/widget/core/runner.ts";
 import { PlaygroundTool } from "/packages/agent-core/src/playground/tool.ts";
 import { createSession } from "/packages/agent-core/src/assistant/session.ts";
 import { createTool } from "/packages/agent-core/src/assistant/tooling.ts";
@@ -21,8 +20,6 @@ import { Toaster } from "/packages/chaty/node_modules/sonner/dist/index.mjs";
 import Assistant from "/packages/chaty/src/components/assistant/main.tsx";
 import { createConversations } from "/packages/chaty/src/components/assistant/state.ts";
 import { createHostTool } from "/packages/agent-core/src/bridge/host.ts";
-import widgetRuntime from "/apps/cent/src/components/widget/core/runtime.js?raw";
-import widgetGlobals from "/apps/cent/src/components/widget/core/global-inject.js?raw";
 
 async function checkConversationUI(check) {
     const firstReply = Promise.withResolvers();
@@ -347,57 +344,39 @@ window.runQA = async (proxyOrigin) => {
         const largeResponse = await requestWebsite(fetch, new URL("/qa/large", proxyOrigin), "GET", undefined, undefined, signal);
         check("fetch preserves more than 256 KiB", largeResponse.body.length === 300000 && largeResponse.body.endsWith("END"));
     }
-    const fast = createFastSandbox();
-    const baseline = [], fastMeasured = [];
-    const timed = async fn => { const from = performance.now(); await fn(); return performance.now() - from; };
-    const widgetModule = URL.createObjectURL(new Blob([widgetGlobals + `
+    const widgetCode = `
+        /**
+         * @widget-api 2.0
+         * @permissions billing, edit
+         */
         export default ctx => Flex(
-            Text(ctx.data.billing.reduce((total, bill) => total + bill.amount, 0)),
-            Text("Edit").onTap(() => ctx.api.edit({value: 42}))
+            Text(String(ctx.data.billing.reduce((total, bill) => total + bill.amount, 0))),
+            Text("Edit").onTap(() => ctx.api.edit({ value: 42 }))
         );
-    `], { type: "application/javascript" }));
-    const widgetCode = widgetRuntime + `
-import * as widget from ${JSON.stringify(widgetModule)};
-export default input => executeWidget(widget, input);`;
-    const widgetInput = {
-        widgetId: "qa", now: 1,
-        context: { data: { billing: Array.from({ length: 1000 }, (_, i) => ({ amount: i, id: String(i) })) } },
+    `;
+    const widgetOptions = {
+        runtime: { widgetId: "qa", viewer: { id: "qa" } },
+        getData: async () => ({
+            bills: Array.from({ length: 1000 }, (_, i) => ({ amount: i, id: String(i) })),
+        }),
     };
-    const legacyRun = async (input, host) => {
-        const worker = createSandbox([], undefined, undefined, host);
-        try {
-            return await worker.runDefaultExport(widgetCode, [input]);
-        } finally {
-            worker.destroy();
-        }
+    const rendered = await runWidget(widgetCode, widgetOptions);
+    check("3.1 Widget runtime renders 1,000 bills", rendered.success &&
+        rendered.result.dsl.children[0].props.content === "499500");
+    const eventId = rendered.result?.dsl.children[1].events.onTap;
+    const calls = [];
+    const eventOptions = {
+        ...widgetOptions,
+        onHostCall: async (name, params) => { calls.push({ name, params }); },
+        runtime: { ...widgetOptions.runtime, event: { id: eventId }, allowedEvents: [eventId] },
     };
-    const fastRun = (input, callHost) => fast.run({ code: widgetCode, args: [input], timeout: 5000, callHost });
-    try {
-        const normal = await legacyRun(widgetInput);
-        const candidate = await fastRun(widgetInput);
-        check("Fast renders the same Widget v2 DSL with 1,000 bills", JSON.stringify(normal) === JSON.stringify(candidate));
-        const eventId = normal.dsl.children[1].events.onTap;
-        const event = { ...widgetInput, event: { id: eventId }, allowedEvents: [eventId] };
-        let calls = 0;
-        const host = async (name, params) => {
-            check("Fast passes Widget v2 host calls", name === "edit" && params.value === 42);
-            calls++;
-        };
-        await fastRun(event, host);
-        await fastRun({ ...event, allowedEvents: [] }, host).catch(() => undefined);
-        check("Fast respects stale Widget v2 event restrictions", calls === 1);
-        for (let i = 0; i < 50; i++) {
-            const old = async () => baseline.push(await timed(() => legacyRun(widgetInput)));
-            const next = async () => fastMeasured.push(await timed(() => fastRun(widgetInput)));
-            if (i % 2 === 0) { await old(); await next(); }
-            else { await next(); await old(); }
-        }
-    } finally {
-        fast.dispose();
-        URL.revokeObjectURL(widgetModule);
-    }
-    const p95 = values => [...values].sort((a, b) => a - b)[Math.ceil(values.length * .95) - 1];
-    result.benchmark = { oldWidgetP95: p95(baseline), fastWidgetP95: p95(fastMeasured) };
+    const edited = await runWidget(widgetCode, eventOptions);
+    check("3.1 Widget runtime dispatches the authorized event", edited.success &&
+        calls[0]?.name === "edit" && calls[0]?.params.value === 42);
+    const stale = await runWidget(widgetCode, {
+        ...eventOptions, runtime: { ...eventOptions.runtime, allowedEvents: [] },
+    });
+    check("3.1 Widget runtime rejects stale events", !stale.success && calls.length === 1);
     return result;
 };
 </script>
