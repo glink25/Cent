@@ -52,7 +52,7 @@ import {
 } from "./state";
 import { streamUpdates } from "./stream-updates";
 import { applyThemePreference } from "./theme";
-import { changeReceiptFrom } from "./turn-model";
+import { changeReceiptFrom, toolError } from "./turn-model";
 import { ConversationTurns, type PendingApproval } from "./turns";
 
 type AssistantContext = {
@@ -352,7 +352,7 @@ function ScopedRoot({
                         update((chat) => ({
                             ...chat,
                             approval: undefined,
-                            status: "running",
+                            status: chat.foreground ? "attention" : "running",
                         }));
                         resolve({ approved, remember });
                     };
@@ -595,12 +595,13 @@ function ScopedRoot({
                     )) {
                         if (
                             message.role !== "tool" ||
-                            message.formatted.errors === undefined ||
                             reportedErrors.has(message)
                         )
                             continue;
+                        const error = toolError(message);
+                        if (error === undefined) continue;
                         reportedErrors.add(message);
-                        showError(message.formatted.errors);
+                        showError(error);
                     }
                     if (chunk.contextStatus === "compacting")
                         deferredNotified = false;

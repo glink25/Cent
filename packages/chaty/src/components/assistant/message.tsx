@@ -18,7 +18,7 @@ import type { Message, Tool } from "@glink25/agent-core";
 import { useCopyText } from "./clipboard";
 import { FileDownloadContext } from "./file-download";
 import { useI18n } from "./i18n";
-import { toolLabel } from "./turn-model";
+import { toolError, toolLabel } from "./turn-model";
 
 const markdownCache = new Map<string, string>();
 let cachedCharacters = 0;
@@ -369,15 +369,14 @@ export const MessageBubble = memo(function MessageBubble({
         case "tool": {
             const { name } = message.formatted;
             const label = toolLabel(name, tools);
+            const failed = toolError(message) !== undefined;
             return (
                 <Collapsible.Root className="min-w-0 text-sm text-muted-foreground">
                     <div className="flex items-center justify-between w-full gap-1">
                         <Collapsible.Trigger className="group/call flex items-center gap-2 flex-1 cursor-pointer hover:text-foreground py-1 rounded min-w-0">
                             <i className="icon-[mdi--console] size-4 shrink-0"></i>
                             <span className="font-medium truncate">
-                                {message.formatted.errors === undefined
-                                    ? `${t("flowDone")} `
-                                    : ""}
+                                {failed ? "" : `${t("flowDone")} `}
                                 {label}
                             </span>
                             {message.formatted.runningTime !== undefined && (
@@ -417,7 +416,7 @@ export const MessageBubble = memo(function MessageBubble({
                                       )}
                             </pre>
                         </div>
-                        {message.formatted.returns !== undefined && (
+                        {!failed && message.formatted.returns !== undefined && (
                             <div>
                                 <strong>{t("returns")}:</strong>
                                 <pre className="mt-1 whitespace-pre-wrap break-all text-xs">

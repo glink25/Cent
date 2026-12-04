@@ -7,6 +7,21 @@ import type {
     ToolMessage,
 } from "../../assistant";
 
+export function toolError(message: ToolMessage) {
+    const { name, errors, returns } = message.formatted;
+    if (errors !== undefined) return errors;
+    if (
+        (name === "codemode" || name === "playground") &&
+        returns &&
+        typeof returns === "object" &&
+        "success" in returns &&
+        returns.success === false &&
+        "error" in returns &&
+        typeof returns.error === "string"
+    )
+        return returns.error;
+}
+
 export type Activity =
     | { kind: "message"; message: Message }
     | { kind: "tools"; tools: ToolMessage[] }
@@ -130,7 +145,7 @@ export function turnPreview(
               if (
                   message.role !== "tool" ||
                   message.internal ||
-                  message.formatted.errors !== undefined
+                  toolError(message) !== undefined
               ) {
                   return false;
               }

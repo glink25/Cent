@@ -163,8 +163,6 @@ const storage = {
         });
     },
 };
-type Storage = typeof storage;
-
 function snapshot(chat: Conversation): Conversation {
     return {
         id: chat.id,
@@ -183,7 +181,6 @@ function snapshot(chat: Conversation): Conversation {
 export function createConversations(
     scope: string | null,
     report: (error: unknown) => void,
-    io: Storage = storage,
 ) {
     const namespace = JSON.stringify(scope);
     const index = createStore<IndexState>()(() => ({
@@ -214,14 +211,15 @@ export function createConversations(
             title: conversationTitle(value.history, ""),
         });
         const publish = (entry: Entry) =>
-            index.setState(({ entries }) => {
+            index.setState((state) => {
+                const { entries } = state;
                 const old = entries.find((item) => item.id === entry.id);
                 if (
                     old?.status === entry.status &&
                     old?.title === entry.title &&
                     old?.isBranch === entry.isBranch
                 )
-                    return { entries };
+                    return state;
                 return {
                     entries: old
                         ? entries.map((item) =>
@@ -233,7 +231,7 @@ export function createConversations(
         const write = (value?: Conversation) => {
             const saved = value && snapshot(value);
             const next = pending.then(async () => {
-                revision = await io.save(
+                revision = await storage.save(
                     key(chat.id),
                     indexKey(chat.id),
                     revision,
@@ -295,7 +293,7 @@ export function createConversations(
         closed = false;
         index.setState({ ready: false, loading: true });
         try {
-            const entries = await io.index(namespace);
+            const entries = await storage.index(namespace);
             if (closed || token !== selection) return;
             index.setState({
                 entries: entries.map((entry) =>
@@ -323,7 +321,7 @@ export function createConversations(
         const token = ++selection;
         index.setState({ loading: true });
         try {
-            const saved = await io.get(key(id));
+            const saved = await storage.get(key(id));
             if (closed || token !== selection) return;
             if (!saved) throw new Error("Conversation could not be loaded");
             const chat = saved.chat;
@@ -352,8 +350,9 @@ export function createConversations(
         async remove(id: string) {
             const record = records.get(id);
             if (!record) {
-                const saved = await io.get(key(id));
-                if (saved) await io.save(key(id), indexKey(id), saved.revision);
+                const saved = await storage.get(key(id));
+                if (saved)
+                    await storage.save(key(id), indexKey(id), saved.revision);
             } else {
                 await record.remove();
                 records.delete(id);

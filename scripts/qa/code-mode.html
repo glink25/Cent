@@ -19,6 +19,8 @@ import { createElement } from "/packages/chaty/node_modules/react/index.js";
 import { createRoot } from "/packages/chaty/node_modules/react-dom/client.js";
 import { Toaster } from "/packages/chaty/node_modules/sonner/dist/index.mjs";
 import Assistant from "/packages/chaty/src/components/assistant/main.tsx";
+import { createConversations } from "/packages/chaty/src/components/assistant/state.ts";
+import { createHostTool } from "/packages/agent-core/src/bridge/host.ts";
 import widgetRuntime from "/apps/cent/src/components/widget/core/runtime.js?raw";
 import widgetGlobals from "/apps/cent/src/components/widget/core/global-inject.js?raw";
 
@@ -31,7 +33,7 @@ async function checkConversationUI(check) {
                 if (text === "First conversation" && !history.some(message => message.role === "tool")) {
                     await firstReply.promise;
                     yield { toolCalls: [{ id: "approval", name: "codemode",
-                        params: { code: 'async () => await tools.requestPermission({})' } }],
+                        params: { code: 'async () => { await tools.preview({}); return tools.requestPermission({}); }' } }],
                         finishReason: "tool_calls", answer: "" };
                 } else {
                     yield { answer: text === "First conversation" ? "First reply completed" : "Second reply completed", finishReason: "stop" };
@@ -40,6 +42,15 @@ async function checkConversationUI(check) {
         },
     };
     let approved = false;
+    let nativePreviewOpened = false;
+    const preview = createHostTool({ callTool: async () => {
+        nativePreviewOpened = true;
+        return true;
+    } }, {
+        name: "preview", describe: "Open a native preview", exposure: { native: true, code: true },
+        argJsonSchema: { type: "object" }, returnJsonSchema: { type: "boolean" },
+        codeWithoutBatch: true, requiresForeground: true,
+    });
     const permission = createTool({
         name: "requestPermission",
         describe: "Request permission for an example website",
@@ -81,7 +92,7 @@ async function checkConversationUI(check) {
     };
     try {
         react.render(createElement(Assistant.Root, {
-            runtime: { scope: "concurrent-ui", toolMode: "code", tools: [PlaygroundTool, permission],
+            runtime: { scope: "concurrent-ui", toolMode: "code", tools: [PlaygroundTool, permission, preview],
                 provider, configs: [], skills: [], locale: "en" },
         }, createElement(Assistant.Content), createElement(Toaster)));
         await type("First conversation");
@@ -103,9 +114,11 @@ async function checkConversationUI(check) {
             const row = named("First conversation");
             return row?.querySelector('[aria-label="Needs attention"]') && row;
         });
-        check("background Chaty conversation waits for its own approval", !approved &&
+        check("background Chaty native preview waits for its own conversation", !nativePreviewOpened &&
             !section().textContent.includes("Allow website access?"));
         first.click();
+        await waitFor("approval after opening the foreground preview", () => named("Approve"));
+        check("Chaty waits for the user's authorization after switching back", nativePreviewOpened && !approved);
         await click("Approve", () => named("Approve"));
         await waitFor("first reply", () => section()?.textContent.includes("First reply completed"));
         check("returning to a conversation resumes the approved tool", approved);
@@ -113,6 +126,25 @@ async function checkConversationUI(check) {
         await click("Second conversation", () => named("Second conversation"));
         check("switching back restores the second conversation's draft and response",
             view.querySelector("textarea")?.value === "Second draft" && section().textContent.includes("Second reply completed"));
+
+        const initialGetAll = IDBObjectStore.prototype.getAll;
+        let reads = 0;
+        IDBObjectStore.prototype.getAll = function (...args) {
+            if (this.name !== "chat-store") return initialGetAll.apply(this, args);
+            reads++;
+            throw new Error("Fixture storage read failed");
+        };
+        try {
+            react.render(createElement(Assistant.Root, {
+                runtime: { scope: "startup-error", provider, configs: [], skills: [], tools: [], locale: "en" },
+            }, createElement(Assistant.Content), createElement(Toaster)));
+            await waitFor("a storage error toast", () => view.querySelector("[data-sonner-toast]"));
+            check("Chaty storage read errors show one toast and no retry control",
+                reads === 1 && view.querySelector("[data-sonner-toast]").textContent.includes("Fixture storage read failed") &&
+                view.querySelector("textarea") === null && button("New Chat")?.disabled && !named("Retry"));
+        } finally {
+            IDBObjectStore.prototype.getAll = initialGetAll;
+        }
     } finally {
         react.unmount();
         view.remove();
@@ -257,7 +289,6 @@ window.runQA = async (proxyOrigin) => {
     check("uploaded image reaches the vision provider from Code Mode", imageSent && imageResult?.interpretation === "Vision response");
     check("sandbox file operations preserve binary and text data", imageResult?.count === png.length && imageResult?.notes === "final" &&
         imageResult?.before.length === 2 && !Object.hasOwn(files, "notes.txt") && files["chart.png"]?.type === "image/png");
-    const { createConversations } = await import("/packages/chaty/src/components/assistant/state.ts");
     const errors = [];
     const root = createConversations(null, error => errors.push(error));
     await root.initialize();
