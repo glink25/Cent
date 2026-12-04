@@ -66,7 +66,15 @@ describe("Code Mode", () => {
     });
 
     it("advertises the actual first-request Code Mode namespace index", async () => {
-        const first = (await requestFor("code")).tools[0].describe;
+        const request = await requestFor("code");
+        const first = request.tools[0].describe;
+        expect(first).toContain("isolated Worker");
+        expect(first).toContain('codemode.search("task")');
+        expect(request.history.find(({ role }) => role === "system")?.raw).toBe(
+            (await requestFor("direct")).history.find(
+                ({ role }) => role === "system",
+            )?.raw,
+        );
         expect(first).toContain("ledger: getMetadata");
         expect(first).toContain(
             'ledger.getMetadata(input: { "book": string })',

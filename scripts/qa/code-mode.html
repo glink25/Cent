@@ -16,7 +16,7 @@ import alipay from "/apps/cent/src/components/data-manager/schemas/alipay.js?raw
 import wechat from "/apps/cent/src/components/data-manager/schemas/wechat.js?raw";
 import { createElement } from "/packages/chaty/node_modules/react/index.js";
 import { createRoot } from "/packages/chaty/node_modules/react-dom/client.js";
-import { Toaster } from "/packages/chaty/node_modules/sonner/dist/index.mjs";
+import { toast, Toaster } from "/packages/chaty/node_modules/sonner/dist/index.mjs";
 import Assistant from "/packages/chaty/src/components/assistant/main.tsx";
 import { createConversations } from "/packages/chaty/src/components/assistant/state.ts";
 import { createHostTool } from "/packages/agent-core/src/bridge/host.ts";
@@ -24,6 +24,7 @@ import { createHostTool } from "/packages/agent-core/src/bridge/host.ts";
 async function checkConversationUI(check) {
     const firstReply = Promise.withResolvers();
     const finishPreview = Promise.withResolvers();
+    const finishStreamingReply = Promise.withResolvers();
     let modelReceivedToolError = false;
     const provider = {
         request({ history }) {
@@ -34,6 +35,14 @@ async function checkConversationUI(check) {
                     yield { toolCalls: [{ id: "approval", name: "codemode",
                         params: { code: 'async () => { await tools.preview({}); return tools.requestPermission({}); }' } }],
                         finishReason: "tool_calls", answer: "" };
+                } else if (text === "Unavailable provider") {
+                    throw Object.assign(new Error("Fixture send failed"), { status: 401 });
+                } else if (text === "Fork this stream") {
+                    yield { answer: "Partial fork snapshot" };
+                    await finishStreamingReply.promise;
+                    yield { answer: "Partial fork snapshot, finished in the original", finishReason: "stop" };
+                } else if (text === "Branch work") {
+                    yield { answer: "Branch reply completed", finishReason: "stop" };
                 } else if (text === "Pure code check") {
                     if (!history.some(message => message.role === "tool")) {
                         yield { toolCalls: [{ id: "pure-code", name: "codemode", params: {
@@ -113,16 +122,20 @@ async function checkConversationUI(check) {
         Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(textarea, value);
         textarea.dispatchEvent(new Event("input", { bubbles: true }));
     };
+    const send = () => click("Send message", () => {
+        const control = button("Send message");
+        return control && !control.disabled && control;
+    });
+    const transcriptHas = text => [...view.querySelectorAll("section")].some(turn => turn.textContent.includes(text));
     try {
         react.render(createElement(Assistant.Root, {
             runtime: { scope: "concurrent-ui", toolMode: "code", tools: [CodeModeTool, permission, preview, fail],
                 provider, configs: [], skills: [], locale: "en" },
         }, createElement(Assistant.Content), createElement(Toaster)));
         await type("First conversation");
-        await click("Send message", () => {
-            const send = button("Send message");
-            return send && !send.disabled && send;
-        });
+        await send();
+        check("Pending provider requests preserve the draft outside the transcript",
+            view.querySelector("textarea")?.value === "First conversation" && !transcriptHas("First conversation"));
         await click("New Chat");
         await type("Second conversation");
         await click("Send message", () => {
@@ -142,6 +155,8 @@ async function checkConversationUI(check) {
         first.click();
         await waitFor("the actual running operation", () => [...view.querySelectorAll("output")].some(output =>
             output.textContent === "Running tool Preview widget"));
+        check("The first model response commits the user message and clears its draft",
+            transcriptHas("First conversation") && view.querySelector("textarea")?.value === "");
         check("Code Mode preview shows the executing host tool", nativePreviewOpened);
         finishPreview.resolve();
         await waitFor("approval after opening the foreground preview", () => named("Approve"));
@@ -185,6 +200,36 @@ async function checkConversationUI(check) {
             console.warn = warn;
         }
 
+        await click("New Chat");
+        await type("Unavailable provider");
+        await send();
+        const toastWith = text => [...view.querySelectorAll("[data-sonner-toast]")].find(notice => notice.textContent.includes(text));
+        await waitFor("send failure toast", () => toastWith("Fixture send failed"));
+        check("A failed provider request leaves the user message in the draft only",
+            view.querySelector("textarea")?.value === "Unavailable provider" && !transcriptHas("Unavailable provider"));
+        toast.dismiss();
+
+        await click("New Chat");
+        await type("Fork this stream");
+        await send();
+        await waitFor("the partial answer", () => transcriptHas("Partial fork snapshot"));
+        await click("Branch from this reply");
+        await type("Branch work");
+        await send();
+        await waitFor("branch's independent answer", () => transcriptHas("Branch reply completed"));
+        finishStreamingReply.resolve();
+        await click("Switch conversation");
+        const original = await waitFor("original chat marked completed", () => {
+            const row = named("Fork this stream");
+            return row?.querySelector('[aria-label="Reply complete"]') && row;
+        });
+        check("The branch can respond independently and keeps the partial reply snapshot",
+            transcriptHas("Partial fork snapshot") && !transcriptHas("finished in the original"));
+        original.click();
+        await waitFor("continuation in the original chat", () => transcriptHas("finished in the original"));
+        check("The original stream finishes without the branch's reply", !transcriptHas("Branch reply completed"));
+        toast.dismiss();
+
         const initialGetAll = IDBObjectStore.prototype.getAll;
         let reads = 0;
         IDBObjectStore.prototype.getAll = function (...args) {
@@ -196,9 +241,9 @@ async function checkConversationUI(check) {
             react.render(createElement(Assistant.Root, {
                 runtime: { scope: "startup-error", provider, configs: [], skills: [], tools: [], locale: "en" },
             }, createElement(Assistant.Content), createElement(Toaster)));
-            await waitFor("a storage error toast", () => view.querySelector("[data-sonner-toast]"));
+            await waitFor("a storage error toast", () => toastWith("Fixture storage read failed"));
             check("Chaty storage read errors show one toast and no retry control",
-                reads === 1 && view.querySelector("[data-sonner-toast]").textContent.includes("Fixture storage read failed") &&
+                reads === 1 && toastWith("Fixture storage read failed") &&
                 view.querySelector("textarea") === null && button("New Chat")?.disabled && !named("Retry"));
         } finally {
             IDBObjectStore.prototype.getAll = initialGetAll;

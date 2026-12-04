@@ -417,7 +417,15 @@ export function createCatalog(
                     : "",
             ].filter(Boolean);
             return [
-                "Execute JavaScript from the code field. Use one async function expression, await each host call and return a small result.",
+                "Put one JavaScript async function expression in code. It runs in an isolated Worker with fresh variables each call. Await every host operation and return a concise result. Use local names that differ from the namespace names.",
+                "Use JavaScript built-ins and Worker APIs such as Date, Blob, Uint8Array, and TextEncoder. Feature-detect optional APIs such as OffscreenCanvas. The sandbox has no imports, Node.js APIs, page DOM, browser storage, or direct networking.",
+                capabilities.has("network.fetch")
+                    ? "Use network.fetch for network requests. The host may require approval."
+                    : "",
+                capabilities.has("conversation.search")
+                    ? "Use conversation.search for chat messages, archived results and uploads. Process uploaded file bytes inside the script."
+                    : "",
+                'The tool message wraps execution as {"result":{"success":true,"result":...}} or {"result":{"success":false,"error":"..."}}. Use the error to correct the specific call and check any host change receipt before reporting a write. Do not replay committed writes.',
                 "Available host namespaces and methods for this conversation:",
                 list,
                 signatures.length

@@ -159,37 +159,38 @@ const actionClass =
 export function ReplyActions({
     message,
     onBranch,
-    branchDisabled,
+    showCopy,
 }: {
     message: Extract<Message, { role: "assistant" }>;
     onBranch?: (message: Message) => void;
-    branchDisabled?: boolean;
+    showCopy: boolean;
 }) {
     const { t } = useI18n();
     const copy = useCopyText();
     return (
         <div className="flex items-center gap-1 text-muted-foreground">
-            <button
-                type="button"
-                aria-label={t("flowCopyAnswer")}
-                title={t("flowCopyAnswer")}
-                className={actionClass}
-                onClick={() =>
-                    void copy(message.formatted.answer ?? message.raw)
-                }
-            >
-                <i
-                    aria-hidden="true"
-                    className="icon-[mdi--content-copy] size-4"
-                />
-            </button>
+            {showCopy && (
+                <button
+                    type="button"
+                    aria-label={t("flowCopyAnswer")}
+                    title={t("flowCopyAnswer")}
+                    className={actionClass}
+                    onClick={() =>
+                        void copy(message.formatted.answer ?? message.raw)
+                    }
+                >
+                    <i
+                        aria-hidden="true"
+                        className="icon-[mdi--content-copy] size-4"
+                    />
+                </button>
+            )}
             {onBranch && (
                 <button
                     type="button"
                     aria-label={t("flowBranch")}
                     title={t("flowBranch")}
                     className={actionClass}
-                    disabled={branchDisabled}
                     onClick={() => onBranch(message)}
                 >
                     <i

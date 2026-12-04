@@ -465,10 +465,9 @@ function ScopedRoot({
             const updates = streamUpdates<TurnResult>((chunk) => {
                 update((prev) => {
                     if (!prev.pending) return prev;
-                    const history = normalizeHistory(
-                        chunk.history,
-                        prev.history,
-                    );
+                    const history = accepted
+                        ? normalizeHistory(chunk.history, prev.history)
+                        : prev.history;
                     const message = history.findLast(
                         (item) => item.role === "assistant",
                     );
@@ -492,6 +491,10 @@ function ScopedRoot({
                             : prev.fileCheckpoints;
                     return {
                         ...prev,
+                        draft:
+                            accepted && prev.draft === payload
+                                ? EMPTY_INPUT
+                                : prev.draft,
                         history,
                         fileCheckpoints,
                         activeTool: chunk.activeTool,
@@ -546,9 +549,8 @@ function ScopedRoot({
                     awaitingResponse: false,
                     contextStatus: undefined,
                     pendingContextEvent: undefined,
-                    history: prev.history.map((message, index) =>
-                        index ===
-                        prev.history.findLastIndex((m) => m.role === "user")
+                    history: prev.history.map((message) =>
+                        message.role === "user" && message.id === userMessage.id
                             ? {
                                   ...message,
                                   elapsedMs: Date.now() - turnStarted,
@@ -571,7 +573,6 @@ function ScopedRoot({
             };
             record.update((chat) => ({
                 ...chat,
-                history: [...chat.history, userMessage],
                 pending: true,
                 status: "running",
                 awaitingResponse: true,
@@ -579,7 +580,6 @@ function ScopedRoot({
                 abortController: owner,
             }));
             try {
-                await record.flush();
                 controller.signal.throwIfAborted();
                 const request = session({ userMessage });
                 const abort = () => request.abort();
@@ -620,15 +620,14 @@ function ScopedRoot({
                                 : "Could not summarize; continuing with the original context.",
                         );
                     }
-                    if (!accepted && hasCurrentResponse(chunk.history)) {
-                        accepted = true;
-                        update((chat) =>
-                            chat.draft === payload
-                                ? { ...chat, draft: EMPTY_INPUT }
-                                : chat,
-                        );
-                    }
+                    const firstResponse =
+                        !accepted &&
+                        chunk.status !== "failed" &&
+                        chunk.status !== "cancelled" &&
+                        hasCurrentResponse(chunk.history);
+                    if (firstResponse) accepted = true;
                     const immediate =
+                        firstResponse ||
                         chunk.status !== "running" ||
                         chunk.activity?.phase !== lastChunk?.activity?.phase ||
                         chunk.activity?.callId !==
@@ -687,7 +686,6 @@ function ScopedRoot({
 
     const branchFromReply = useCallback(
         (message: Message) => {
-            if (approval) return false;
             const source = readCurrentChat();
             if (!source) return false;
             const branch = branchConversation(source, message, createChatId());
@@ -698,7 +696,7 @@ function ScopedRoot({
             setCurrentChatId(branch.id);
             return true;
         },
-        [approval, readCurrentChat, conversations, setCurrentChatId],
+        [readCurrentChat, conversations, setCurrentChatId],
     );
 
     const rerunToolCall = useCallback(
@@ -1121,7 +1119,6 @@ function Content({ hideHeader }: { hideHeader?: boolean } = {}) {
                             saveFile={saveFile}
                             approval={approval}
                             onBranch={handleBranch}
-                            branchDisabled={isPending || !!approval}
                             undo={undo}
                             undoDisabled={isPending}
                             contextEvents={

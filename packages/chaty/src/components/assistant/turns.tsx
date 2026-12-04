@@ -81,7 +81,6 @@ const Turn = memo(
         startedAt,
         contextStatus,
         onBranch,
-        branchDisabled,
     }: {
         messages: Message[];
         activity?: RunActivity;
@@ -89,7 +88,6 @@ const Turn = memo(
         startedAt?: number;
         contextStatus?: string;
         onBranch?: (message: Message) => void;
-        branchDisabled?: boolean;
         approval?: PendingApproval;
         undo?: (receipt: ChangeReceipt) => Promise<void>;
         undoDisabled?: boolean;
@@ -324,14 +322,13 @@ const Turn = memo(
                     active={active}
                     collapsed={!open}
                 />
-                {!active &&
-                    final &&
+                {final &&
                     user?.turnStatus !== "cancelled" &&
                     user?.turnStatus !== "failed" && (
                         <ReplyActions
                             message={final}
                             onBranch={onBranch}
-                            branchDisabled={branchDisabled}
+                            showCopy={!active}
                         />
                     )}
                 {markersAfter(final)}
@@ -416,7 +413,6 @@ export function ConversationTurns({
     startedAt,
     contextStatus,
     onBranch,
-    branchDisabled,
 }: {
     history: History;
     saveFile?: (messageId: string | undefined, path: string) => void;
@@ -425,7 +421,6 @@ export function ConversationTurns({
     startedAt?: number;
     contextStatus?: string;
     onBranch?: (message: Message) => void;
-    branchDisabled?: boolean;
     approval?: PendingApproval;
     undo?: (receipt: ChangeReceipt) => Promise<void>;
     undoDisabled?: boolean;
@@ -445,7 +440,6 @@ export function ConversationTurns({
                     key={messages[0]?.id ?? index}
                     messages={messages}
                     onBranch={onBranch}
-                    branchDisabled={branchDisabled}
                     approval={
                         pending &&
                         index === turns.length - 1 &&

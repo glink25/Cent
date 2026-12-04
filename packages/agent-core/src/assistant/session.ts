@@ -288,15 +288,7 @@ export function createSession({
         {
             role: "system",
             id: "chaty-system",
-            raw:
-                toolMode === "code"
-                    ? getInitialSystemPrompt() +
-                      `
-
-Code Mode executes JavaScript in a fresh isolated Worker. Variables do not carry over. The codemode tool description lists the exact host namespaces available in this conversation. Use distinct local variable names and await every host operation. Use codemode.search("task") when the method is unknown and codemode.describe("namespace.method") when a full signature is needed. Call a known method directly.
-Use JavaScript built-ins and Worker APIs such as Date, Blob, Uint8Array, and TextEncoder. Feature-detect optional APIs such as OffscreenCanvas. Packages, imports, Node.js APIs, the page DOM, browser storage, and direct network requests are unavailable. For network requests use the advertised host method. Use conversation.search for messages, archived results and uploads. Read uploaded file bytes inside the script. Use the advertised fs methods if conversation storage is available.
-Return a concise value. The tool message wraps the execution as {"result":{"success":true,"result":...}} or {"result":{"success":false,"error":"..."}}. Use the error to correct the specific call and the host's change receipt to verify changes. Do not replay committed writes.`
-                    : getInitialSystemPrompt(),
+            raw: getInitialSystemPrompt(),
         },
     );
 

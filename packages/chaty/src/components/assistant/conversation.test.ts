@@ -53,12 +53,44 @@ it("forks the exact history prefix and keeps only matching context", () => {
     expect(source.history).toHaveLength(5);
     expect(
         branchConversation({ ...source, pending: true }, reply, "b"),
-    ).toBeUndefined();
+    ).toMatchObject({ history: history.slice(0, 4) });
     const laterState = { ...state, coveredThroughId: "later" };
     expect(
         branchConversation({ ...source, contextState: laterState }, reply, "b")
             ?.contextState,
     ).toBeUndefined();
+});
+
+it("forks the visible streaming reply without transferring the running turn", () => {
+    const user = { role: "user", id: "user", raw: "Question" } as const;
+    const visible = {
+        role: "assistant",
+        id: "reply",
+        raw: "Partial answer",
+        formatted: { answer: "Partial answer" },
+    } as const;
+    const latest = {
+        ...visible,
+        raw: "Longer answer",
+        formatted: { answer: "Longer answer" },
+    };
+    const files = { "notes.txt": "current" };
+    const source: Chat = {
+        id: "original",
+        scope: "book",
+        pending: true,
+        history: [user, latest],
+        files,
+    };
+    expect(branchConversation(source, visible, "branch")).toEqual({
+        id: "branch",
+        scope: "book",
+        isBranch: true,
+        history: [user, visible],
+        files,
+        fileCheckpoints: { reply: files },
+    });
+    expect(source.history.at(-1)).toBe(latest);
 });
 
 it("inherits files as of the chosen reply, including further branches", () => {
