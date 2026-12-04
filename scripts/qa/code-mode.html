@@ -34,6 +34,14 @@ async function checkConversationUI(check) {
                     yield { toolCalls: [{ id: "approval", name: "codemode",
                         params: { code: 'async () => { await tools.preview({}); return tools.requestPermission({}); }' } }],
                         finishReason: "tool_calls", answer: "" };
+                } else if (text === "Pure code check") {
+                    if (!history.some(message => message.role === "tool")) {
+                        yield { toolCalls: [{ id: "pure-code", name: "codemode", params: {
+                            code: "async () => 42",
+                        } }], finishReason: "tool_calls", answer: "" };
+                    } else {
+                        yield { answer: "Calculation finished", finishReason: "stop" };
+                    }
                 } else if (text === "Tool error check") {
                     const response = history.findLast(message => message.role === "tool");
                     if (!response) {
@@ -141,10 +149,23 @@ async function checkConversationUI(check) {
         await click("Approve", () => named("Approve"));
         await waitFor("first reply", () => section()?.textContent.includes("First reply completed"));
         check("returning to a conversation resumes the approved tool", approved);
+        check("completed Code Mode preview lists both real operations", [...view.querySelectorAll("button[aria-expanded=false]")].some(summary =>
+            summary.textContent.includes("Completed Preview widget · tools.requestPermission") &&
+            !summary.textContent.includes("codemode")));
         await click("Switch conversation");
         await click("Second conversation", () => named("Second conversation"));
         check("switching back restores the second conversation's draft and response",
             view.querySelector("textarea")?.value === "Second draft" && section().textContent.includes("Second reply completed"));
+
+        await click("New Chat");
+        await type("Pure code check");
+        await click("Send message", () => {
+            const send = button("Send message");
+            return send && !send.disabled && send;
+        });
+        await waitFor("the calculation answer", () => section()?.textContent.includes("Calculation finished"));
+        check("pure Code Mode has a human-readable completion label", [...view.querySelectorAll("button[aria-expanded=false]")].some(summary =>
+            summary.textContent.includes("Finished running code") && !summary.textContent.includes("codemode")));
 
         await click("New Chat");
         const warnings = [];

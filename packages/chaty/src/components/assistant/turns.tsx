@@ -15,7 +15,13 @@ import { FileDownloadContext } from "./file-download";
 import { Peek, PreviewAnswer, PreviewStatus, Thought, ToolGroup } from "./flow";
 import { useI18n } from "./i18n";
 import { MessageBubble, ReplyActions } from "./message";
-import { projectFlow, turnPreview, turnReceipts } from "./turn-model";
+import {
+    projectFlow,
+    toolError,
+    toolResultLabel,
+    turnPreview,
+    turnReceipts,
+} from "./turn-model";
 
 export type PendingApproval = {
     proposal: ChangeProposal | ToolAuthorizationRequest;
@@ -182,6 +188,25 @@ const Turn = memo(
                       approval ? "flowApproval" : fallbackStatus,
                   )
                 : undefined;
+        const latestTool =
+            !active && !open
+                ? messages.findLast(
+                      (message) =>
+                          message.role === "tool" &&
+                          toolError(message) === undefined,
+                  )
+                : undefined;
+        const completedCode =
+            latestTool?.role === "tool" &&
+            latestTool.formatted.name === "codemode";
+        const completedLabel = completedCode
+            ? toolResultLabel(latestTool, tools)
+            : undefined;
+        const completedTitle = completedCode
+            ? completedLabel
+                ? `${t("flowDone")} ${completedLabel}`
+                : t("flowCompletedCode")
+            : undefined;
         const outerAnswer = final ?? preview?.answer;
         const receipts = turnReceipts(messages);
         return (
@@ -195,13 +220,21 @@ const Turn = memo(
                                 type="button"
                                 aria-expanded={open}
                                 disabled={!hasProcess && !active}
-                                className="flex items-center gap-1.5 py-1 text-sm text-muted-foreground hover:text-foreground"
+                                className="flex max-w-full min-w-0 items-center gap-1.5 py-1 text-sm text-muted-foreground hover:text-foreground"
                             >
                                 <TurnDuration
                                     active={active}
                                     startedAt={startedAt ?? user?.sentAt}
                                     elapsedMs={user?.elapsedMs}
                                 />
+                                {completedTitle && (
+                                    <span
+                                        className="min-w-0 truncate"
+                                        title={completedTitle}
+                                    >
+                                        {completedTitle}
+                                    </span>
+                                )}
                                 {user?.turnStatus === "cancelled" && (
                                     <span>· {t("flowStopped")}</span>
                                 )}

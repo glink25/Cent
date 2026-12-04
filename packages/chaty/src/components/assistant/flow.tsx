@@ -9,9 +9,10 @@ import type {
 import { useI18n } from "./i18n";
 import { MessageBubble } from "./message";
 import {
-    operationLabel,
+    operationLabels,
     thoughtTail,
     toolLabel,
+    toolResultLabel,
     type turnPreview,
 } from "./turn-model";
 
@@ -40,13 +41,15 @@ export function ToolGroup({
 }) {
     const { t } = useI18n();
     const latest = messages.at(-1)!;
-    const label = toolLabel(latest.formatted.name, tools);
+    const label = toolResultLabel(latest, tools);
     return (
         <details className="group/toolgroup min-w-0 text-muted-foreground text-sm">
             <summary className="flex min-w-0 cursor-pointer list-none items-center gap-2 hover:text-foreground [&::-webkit-details-marker]:hidden">
                 <i className="icon-[mdi--console] size-4 shrink-0" />
                 <span className="truncate">
-                    {t("flowDone")} {label}
+                    {label
+                        ? `${t("flowDone")} ${label}`
+                        : t("flowCompletedCode")}
                 </span>
                 <span className="shrink-0 tabular-nums text-xs">
                     {messages.length}
@@ -87,8 +90,11 @@ export function Peek({
     );
     const thought =
         message?.role === "assistant" ? (message.formatted.thought ?? "") : "";
-    const action = activity?.operation
-        ? operationLabel(activity.operation, tools)
+    const operations =
+        activity?.operations ??
+        (activity?.operation ? [activity.operation] : []);
+    const action = operations.length
+        ? operationLabels(operations, tools)
         : activity?.name === "codemode"
           ? undefined
           : activity?.name
@@ -189,7 +195,9 @@ export function PreviewStatus({
     const tool = preview?.tool;
     const detail = preview?.completed
         ? `${t("flowDone")} ${preview.completed}`
-        : tool;
+        : preview?.completedCode
+          ? t("flowCompletedCode")
+          : tool;
 
     return (
         <div
@@ -200,7 +208,7 @@ export function PreviewStatus({
             }
         >
             <output className="sr-only">
-                {tool ? `${status} ${tool}` : status}
+                {detail ? `${status} ${detail}` : status}
             </output>
             {status && (
                 <>

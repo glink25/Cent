@@ -638,6 +638,8 @@ function ScopedRoot({
                         chunk.activeTool !== lastChunk?.activeTool ||
                         chunk.activity?.operation?.path !==
                             lastChunk?.activity?.operation?.path ||
+                        chunk.activity?.operations?.length !==
+                            lastChunk?.activity?.operations?.length ||
                         chunk.contextStatus !== lastChunk?.contextStatus ||
                         !!chunk.contextEvent ||
                         (chunk.history.at(-1)?.role === "tool" &&

@@ -77,6 +77,7 @@ function executeWithActivity(
     let operation: ToolActivity | undefined;
     let complete = false;
     const active = new Set<ToolActivity>();
+    const observed = new Map<string, ToolActivity>();
     const publish = (activity: ToolActivity) => {
         if (activity === operation) return;
         operation = activity;
@@ -86,6 +87,7 @@ function executeWithActivity(
         ...context,
         reportToolActivity(activity) {
             active.add(activity);
+            observed.set(activity.path, activity);
             publish(activity);
             return () => {
                 active.delete(activity);
@@ -102,6 +104,7 @@ function executeWithActivity(
     void execution.then(finish, finish);
     return {
         execution,
+        operations: () => [...observed.values()],
         async *updates() {
             while (!complete) {
                 await next.promise;
@@ -740,11 +743,13 @@ Use codemode.search("keyword") for unknown capabilities and codemode.describe("n
                                         callId: call.id,
                                         name: call.name,
                                         operation,
+                                        operations: tracked.operations(),
                                         messageId: finalMessage.id,
                                     },
                                 };
                             }
                             result = await tracked.execution;
+                            result.formatted.operations = tracked.operations();
                         } else {
                             result = await executeToolCall(
                                 nativeToolMap,

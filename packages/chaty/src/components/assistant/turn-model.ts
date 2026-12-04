@@ -92,6 +92,23 @@ export function operationLabel(
     return label?.trim() || operation.path;
 }
 
+export function operationLabels(
+    operations: NonNullable<RunActivity["operations"]>,
+    tools: Tool[],
+) {
+    return operations
+        .map((operation) => operationLabel(operation, tools))
+        .join(" · ");
+}
+
+export function toolResultLabel(message: ToolMessage, tools: Tool[]) {
+    if (message.formatted.name !== "codemode")
+        return toolLabel(message.formatted.name, tools);
+    return (
+        operationLabels(message.formatted.operations ?? [], tools) || undefined
+    );
+}
+
 export function thoughtTail(text: string) {
     return text.trim().split(/\n+/).filter(Boolean).at(-1)?.slice(-180) ?? "";
 }
@@ -132,10 +149,12 @@ export function turnPreview(
             : undefined;
     const phase = parsedCall ? "preparing" : (activity?.phase ?? "thinking");
     const tool = parsedCall?.name ?? activity?.name;
-    const operation = activity?.operation;
+    const operations =
+        activity?.operations ??
+        (activity?.operation ? [activity.operation] : []);
     if (
         tool === "codemode" &&
-        !operation &&
+        !operations.length &&
         (phase === "preparing" || phase === "executing")
     ) {
         return { answer, status: "flowRunningCode" as const };
@@ -147,8 +166,8 @@ export function turnPreview(
                 phase === "preparing"
                     ? ("flowPreparingTool" as const)
                     : ("flowRunningTool" as const),
-            tool: operation
-                ? operationLabel(operation, tools)
+            tool: operations.length
+                ? operationLabels(operations, tools)
                 : tool
                   ? toolLabel(tool, tools)
                   : undefined,
@@ -173,14 +192,16 @@ export function turnPreview(
               const receipt = changeReceiptFrom(message.formatted.returns);
               return !receipt || receipt.status === "applied";
           });
+    const completedLabel =
+        completed?.role === "tool"
+            ? toolResultLabel(completed, tools)
+            : undefined;
     return {
         answer,
         status: "flowThinking" as const,
         thought: thought || undefined,
-        completed:
-            completed?.role === "tool"
-                ? toolLabel(completed.formatted.name, tools)
-                : undefined,
+        completed: completedLabel,
+        completedCode: completed?.role === "tool" && !completedLabel,
     };
 }
 

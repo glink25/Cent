@@ -103,6 +103,7 @@ export type ToolMessage = {
         returns?: unknown;
         errors?: unknown;
         runningTime?: number;
+        operations?: ToolActivity[];
     };
 };
 
@@ -184,6 +185,7 @@ export type ToolActivity = { name: string; path: string };
 
 export type RunActivity = {
     operation?: ToolActivity;
+    operations?: ToolActivity[];
     phase: "thinking" | "answering" | "preparing" | "executing";
     messageId?: string;
     callId?: string;
