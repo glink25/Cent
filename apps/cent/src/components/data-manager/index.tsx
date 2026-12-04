@@ -1,24 +1,29 @@
 import { toast } from "sonner";
 import PopupLayout from "@/layouts/popup-layout";
 import { useIntl } from "@/locale";
-import { measure } from "@/measurement";
 import { useBookStore } from "@/store/book";
 import { useLedgerStore } from "@/store/ledger";
 import { cn } from "@/utils";
 import { download } from "@/utils/download";
 import createConfirmProvider from "../confirm";
+import { isCancelError } from "../confirm/state";
 import { FORMAT_BACKUP, showFilePicker } from "../file-picker";
 import modal from "../modal";
 import { Button } from "../ui/button";
 import { prepareExportFile, processImportFile } from "./exportable";
-import { showOncentImport } from "./oncent";
-import { importFromPreviewResult, showImportPreview } from "./preview-form";
+import { readImportData } from "./import-data";
+import { getImportTarget, writeImport } from "./import-store";
+import { previewImport } from "./preview-form";
 import { SmartImport } from "./smart-import";
+
+function PlatformImportTitle() {
+    return useIntl()("import-from-other-platforms");
+}
 
 const [SmartImportProvider, showSmartImport] = createConfirmProvider(
     SmartImport,
     {
-        dialogTitle: "Smart Import",
+        dialogTitle: <PlatformImportTitle />,
         contentClassName:
             "h-full w-full max-h-full max-w-full rounded-none sm:rounded-md sm:max-h-[min(520px,calc(100vh-32px))] sm:w-[90vw] sm:max-w-[500px]",
     },
@@ -29,29 +34,15 @@ const betaClassName = `relative after:content-['beta'] after:rounded after:bg-ye
 function Form({ onCancel }: { onCancel?: () => void }) {
     const t = useIntl();
     const toImport = async () => {
-        const bookid = useBookStore.getState().currentBookId;
-        if (!bookid) {
-            return;
-        }
+        const target = getImportTarget();
+        if (!target) return;
         const [jsonFile] = await showFilePicker({ accept: FORMAT_BACKUP });
         const [stopLoading] = modal.loading();
-        const data = await processImportFile(jsonFile).finally(() => {
-            stopLoading();
-        });
-        const res = await showImportPreview({
-            bills: data.items,
-            meta: data.meta,
-            zenPosts: data.zenPosts,
-        });
-        if (!res) {
-            return;
-        }
-        await importFromPreviewResult(res);
-        if (res.bills.length > 0) {
-            measure("bill_created", {
-                source: "import",
-                item_count: res.bills.length,
-            });
+        try {
+            const data = await processImportFile(jsonFile).finally(stopLoading);
+            await previewImport(readImportData(data), target);
+        } catch (error) {
+            toast.error(`${t("import-failed")}: ${(error as Error).message}`);
         }
     };
 
@@ -68,6 +59,9 @@ function Form({ onCancel }: { onCancel?: () => void }) {
             const { blob, ext } = await prepareExportFile(
                 bookId,
                 controller.signal,
+                useLedgerStore
+                    .getState()
+                    .infos?.creators?.map(({ id, name }) => ({ id, name })),
             );
             await download(
                 blob,
@@ -82,13 +76,6 @@ function Form({ onCancel }: { onCancel?: () => void }) {
         }
     };
 
-    const toImportFromOncent = async () => {
-        const [jsonFile] = await showFilePicker({ accept: FORMAT_BACKUP });
-        const jsonText = await jsonFile.text();
-        const data = JSON.parse(jsonText);
-        await showOncentImport(data);
-    };
-
     const toShrinkData = async () => {
         await modal.prompt({ title: t("bill-compression-tip") });
 
@@ -97,13 +84,16 @@ function Form({ onCancel }: { onCancel?: () => void }) {
             toast.warning(t("wait-synced-tip"));
             return;
         }
+        const target = getImportTarget();
+        if (!target) return;
         const bills = await useLedgerStore.getState().refreshBillList();
-        const meta = useLedgerStore.getState().infos?.meta;
-        await importFromPreviewResult({
-            bills,
-            meta,
-            strategy: "overlap",
-        });
+        const meta = useLedgerStore.getState().infos?.meta ?? {};
+        await writeImport(
+            target,
+            { bills, meta, zenPosts: undefined },
+            { bills, meta, zenPosts: [] },
+            true,
+        );
     };
     return (
         <PopupLayout
@@ -134,22 +124,22 @@ function Form({ onCancel }: { onCancel?: () => void }) {
                     <div className="flex flex-col px-4 gap-2">
                         <Button
                             variant="outline"
-                            className="py-4"
-                            onClick={toImportFromOncent}
-                        >
-                            {t("import-from-oncent-github-io")}
-                        </Button>
-                    </div>
-                    <div className="flex flex-col px-4 gap-2">
-                        <Button
-                            variant="outline"
                             className={cn(
                                 betaClassName,
                                 "py-4 after:translate-x-[calc(50%-4px)] after:translate-y-[-4px]",
                             )}
-                            onClick={showSmartImport}
+                            onClick={() => {
+                                void showSmartImport().catch(
+                                    (error: unknown) => {
+                                        if (!isCancelError(error))
+                                            toast.error(
+                                                `${t("import-failed")}: ${String(error)}`,
+                                            );
+                                    },
+                                );
+                            }}
                         >
-                            {t("smart-import")}
+                            {t("import-from-other-platforms")}
                         </Button>
                     </div>
                     <div className="flex flex-col px-4 gap-2">

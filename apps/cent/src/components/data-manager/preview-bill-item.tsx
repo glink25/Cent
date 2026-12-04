@@ -4,17 +4,9 @@ import {
 } from "@/api/currency/currencies";
 import type { Full } from "@/database/stash";
 import { BillCategories } from "@/ledger/category";
-import type {
-    Bill,
-    BillCategory,
-    BillTag,
-    CustomCurrency,
-    GlobalMeta,
-} from "@/ledger/type";
-import { appendCategories, intlCategory } from "@/ledger/utils";
+import type { Bill, BillCategory, BillTag, GlobalMeta } from "@/ledger/type";
+import { intlCategory } from "@/ledger/utils";
 import { BaseBillItem } from "../ledger/item";
-
-type Creator = { id: string | number; name?: string };
 
 export type MergedResolvers = {
     resolveCategory: (
@@ -27,70 +19,33 @@ export type MergedResolvers = {
     ) => { symbol: string } | undefined;
 };
 
-/**
- * 构建"假设合并后"的解析函数，纯计算，绝不写入任何 store。
- * 合并规则镜像 importFromPreviewResult（preview-form.tsx）。
- */
 export const buildMergedResolvers = ({
-    currentMeta,
-    incomingMeta,
-    strategy,
+    meta,
     asMine,
-    creators,
+    names,
     meLabel,
     unknownLabel,
     t,
 }: {
-    currentMeta?: GlobalMeta;
-    incomingMeta?: GlobalMeta;
-    strategy: "append" | "overlap";
+    meta?: Partial<GlobalMeta>;
     asMine: boolean;
-    creators: Creator[];
+    names: ReadonlyMap<string, string | undefined>;
     meLabel: string;
     unknownLabel: string;
     t: (key: string) => string;
 }): MergedResolvers => {
-    // 分类：append → 追加合并；overlap → 以导入数据为准
-    const mergedCategories: BillCategory[] = (() => {
-        if (strategy === "overlap") {
-            return incomingMeta?.categories ?? BillCategories;
-        }
-        const currentCategories =
-            (currentMeta?.categories?.length ?? 0) === 0
-                ? BillCategories
-                : currentMeta!.categories!;
-        return appendCategories(currentCategories, [
-            ...(incomingMeta?.categories ?? []),
-        ]);
-    })();
-    const categoryMap = new Map(mergedCategories.map((c) => [c.id, c]));
-
-    // tags：以 id 为键合并，导入数据优先
-    const tagMap = new Map<string, BillTag>();
-    for (const tag of currentMeta?.tags ?? []) {
-        tagMap.set(tag.id, tag);
-    }
-    for (const tag of incomingMeta?.tags ?? []) {
-        tagMap.set(tag.id, tag);
-    }
-
-    // 币种：现有自定义 + 导入自定义 + 默认
-    const currencyMap = new Map<string, { symbol: string }>();
-    const addCurrencies = (list: CustomCurrency[] | undefined) => {
-        for (const c of list ?? []) {
-            currencyMap.set(c.id, { symbol: c.symbol });
-        }
-    };
-    addCurrencies(currentMeta?.customCurrencies);
-    addCurrencies(incomingMeta?.customCurrencies);
-    for (const c of DefaultCurrencies) {
-        if (!currencyMap.has(c.id)) {
-            currencyMap.set(c.id, { symbol: c.symbol });
-        }
-    }
-    const baseCurrencyId = currentMeta?.baseCurrency ?? DefaultCurrencyId;
-
-    const creatorMap = new Map(creators.map((c) => [c.id, c]));
+    const categoryMap = new Map(
+        (meta?.categories?.length ? meta.categories : BillCategories).map(
+            (category) => [category.id, category],
+        ),
+    );
+    const tagMap = new Map(meta?.tags?.map((tag) => [tag.id, tag]));
+    const currencyMap = new Map(
+        [...DefaultCurrencies, ...(meta?.customCurrencies ?? [])].map(
+            ({ id, symbol }) => [id, { symbol }],
+        ),
+    );
+    const baseCurrencyId = meta?.baseCurrency ?? DefaultCurrencyId;
 
     return {
         resolveCategory: (id) => {
@@ -105,7 +60,10 @@ export const buildMergedResolvers = ({
             if (asMine) {
                 return meLabel;
             }
-            return creatorMap.get(creatorId)?.name ?? unknownLabel;
+            return (
+                names.get(String(creatorId)) ||
+                String(creatorId ?? unknownLabel)
+            );
         },
         resolveCurrency: (target) => {
             if (!target || target === baseCurrencyId) {

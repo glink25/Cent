@@ -36,7 +36,7 @@ export default defineConfig(({ mode }) => {
             strategies: "injectManifest",
             injectManifest: {
                 globIgnores: [
-                    "assets/{alipay,wechat,statement,papaparse.min,xlsx.*.min}-*.js",
+                    "assets/{alipay,wechat,oncent,ccb,cmb,bank-statement,statement,papaparse.min,xlsx.*.min}-*.js",
                 ],
             },
             srcDir: "src",

@@ -1,12 +1,10 @@
 import { runSafe } from "@glink25/agent-core/sandbox/safe";
-import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useCopyToClipboard, useLocalStorage } from "react-use";
 import { toast } from "sonner";
 import PopupLayout from "@/layouts/popup-layout";
 import { BillCategories } from "@/ledger/category";
-import type { ExportedJSON } from "@/ledger/type";
-import { t, useIntl } from "@/locale";
-import { measure } from "@/measurement";
+import { useIntl } from "@/locale";
 import { readClipboard } from "@/utils/clipboard";
 import modal from "../modal";
 import { Button } from "../ui/button";
@@ -18,66 +16,64 @@ import {
     SelectTrigger,
     SelectValue,
 } from "../ui/select";
+import { readImportData } from "./import-data";
+import { getImportTarget } from "./import-store";
 import { promptText } from "./llm-prompt";
-import { importFromPreviewResult, showImportPreview } from "./preview-form";
+import { previewImport } from "./preview-form";
 
 const builtinTransformers = {
-    alipay: () => import("./schemas/alipay.js?raw"),
-    wechat: () => import("./schemas/wechat.js?raw"),
+    alipay: {
+        label: "alipay-import-transformer",
+        load: () => import("./schemas/alipay.js?raw"),
+    },
+    wechat: {
+        label: "wechat-import-transformer",
+        load: () => import("./schemas/wechat.js?raw"),
+    },
+    oncent: {
+        label: "import-from-oncent-github-io",
+        load: () => import("./schemas/oncent.js?raw"),
+    },
+    ccb: {
+        label: "ccb-import-transformer",
+        load: () => import("./schemas/ccb.js?raw"),
+    },
+    cmb: {
+        label: "cmb-import-transformer",
+        load: () => import("./schemas/cmb.js?raw"),
+    },
 };
 
-type ImportTransformer = {
-    id: string;
-    label?: ReactNode;
-    transformerCode: string;
-};
-
-const getDefaultTransformers = () => [
-    {
-        label: t("alipay-import-transformer"),
-        id: "alipay",
-        transformerCode: "",
-    },
-    {
-        label: t("wechat-import-transformer"),
-        id: "wechat",
-        transformerCode: "",
-    },
-];
+type ImportTransformer = { id: string; transformerCode: string };
 
 const CUSTOM_TRANSFORMERS_KEY = "custom-import-transformers";
 
-export function SmartImport({ onCancel }: { onCancel?: () => void }) {
+export function SmartImport({
+    onCancel,
+    onConfirm,
+}: {
+    onCancel?: () => void;
+    onConfirm?: (completed: boolean) => void;
+}) {
     const t = useIntl();
-
-    const [selected, setSelected] = useState(
-        () => getDefaultTransformers()[0].id,
-    );
-    const DefaultTransformers = useMemo(() => getDefaultTransformers(), []);
-    const [customTransformers, setCustomTransformers] = useLocalStorage(
+    const [selected, setSelected] = useState("alipay");
+    const [storedTransformers, setCustomTransformers] = useLocalStorage(
         CUSTOM_TRANSFORMERS_KEY,
         [] as ImportTransformer[],
     );
-    const AllTransformers = useMemo(
-        () => [...DefaultTransformers, ...customTransformers!],
-        [customTransformers, DefaultTransformers],
-    );
+    const customTransformers = storedTransformers ?? [];
+    const preset = Object.hasOwn(builtinTransformers, selected)
+        ? builtinTransformers[selected as keyof typeof builtinTransformers]
+        : undefined;
+    const customIndex = Number(selected.slice("custom:".length));
+    const custom = preset ? undefined : customTransformers[customIndex];
 
-    const selectedTransformer = AllTransformers.find((v) => v.id === selected);
-    const isDefaultTransformer = Boolean(
-        DefaultTransformers.find((v) => v.id === selected),
-    );
-    const updateTransformerCode = (code: string) => {
-        setCustomTransformers(() => {
-            const prev = customTransformers;
-            const newValue = code;
-            const item = prev?.find((v) => v.id === selected);
-            if (!item) {
-                return prev;
-            }
-            item.transformerCode = newValue;
-            return [...(prev ?? [])];
-        });
+    const updateTransformer = (patch: Partial<ImportTransformer>) => {
+        setCustomTransformers(
+            customTransformers.map((entry, index) =>
+                index === customIndex ? { ...entry, ...patch } : entry,
+            ),
+        );
     };
 
     const toEditName = async () => {
@@ -85,23 +81,18 @@ export function SmartImport({ onCancel }: { onCancel?: () => void }) {
             title: t("please-enter-a-new-schema-name"),
             input: { type: "text" },
         })) as string;
-        if (!name) {
-            return;
-        }
-        setCustomTransformers(() => {
-            const prev = customTransformers;
-            const newValue = name;
-            const item = prev?.find((v) => v.id === selected);
-            if (!item) {
-                return prev;
-            }
-            item.id = newValue;
-            Promise.resolve().then(() => {
-                setSelected(item.id);
-            });
-            return [...(prev ?? [])];
-        });
+        if (name) updateTransformer({ id: name });
     };
+
+    const isBank = selected === "ccb" || selected === "cmb";
+    const acceptedFiles =
+        selected === "ccb"
+            ? ".csv,.xls,.xlsx"
+            : selected === "cmb"
+              ? ".csv"
+              : selected === "oncent"
+                ? ".json,application/json"
+                : undefined;
 
     const [file, setFile] = useState<File>();
     const [errorInfo, setErrorInfo] = useState<string>();
@@ -111,101 +102,105 @@ export function SmartImport({ onCancel }: { onCancel?: () => void }) {
     useEffect(() => () => execution.current?.abort(), []);
 
     const toImport = async () => {
-        if (
-            execution.current ||
-            !selectedTransformer ||
-            (!isDefaultTransformer && !selectedTransformer.transformerCode) ||
-            !file
-        ) {
+        const customCode = custom?.transformerCode ?? "";
+        const target = getImportTarget();
+        if (execution.current || !file || !target || (!preset && !customCode))
             return;
-        }
         const controller = new AbortController();
         execution.current = controller;
         setLoading(true);
         setErrorInfo(undefined);
-        const data = await (async () => {
-            try {
-                const source = isDefaultTransformer
-                    ? (
-                          await Promise.all([
-                              import("./schemas/statement.js?raw"),
-                              builtinTransformers[
-                                  selected as keyof typeof builtinTransformers
-                              ](),
-                          ])
-                      )
-                          .map((module) => module.default)
-                          .join("\n")
-                    : selectedTransformer.transformerCode;
-                const parser = isDefaultTransformer
-                    ? selected === "alipay" || /\.csv$/i.test(file.name)
-                        ? "csv"
-                        : "xlsx"
-                    : "custom";
-                const result = await runCode(
-                    source,
-                    file,
-                    controller.signal,
-                    parser,
+        try {
+            if (
+                isBank &&
+                !acceptedFiles
+                    ?.split(",")
+                    .some((extension) =>
+                        file.name.toLowerCase().endsWith(extension),
+                    )
+            )
+                throw new Error(
+                    t("bank-import-invalid-format", { formats: acceptedFiles }),
                 );
-                return checkJSON(result);
-            } catch (error) {
-                if (controller.signal.aborted) return;
-                const errorInfo =
-                    (error as Error).message ?? JSON.stringify(error);
-                setErrorInfo(errorInfo);
-                toast.error(errorInfo);
-                return undefined;
-            } finally {
-                execution.current = undefined;
-                if (!controller.signal.aborted) setLoading(false);
+            const isCsv =
+                selected === "alipay" ||
+                selected === "cmb" ||
+                /\.csv$/i.test(file.name);
+            const parser =
+                selected === "oncent"
+                    ? "json"
+                    : !preset
+                      ? "custom"
+                      : isCsv
+                        ? "csv"
+                        : selected === "ccb" && /\.xls$/i.test(file.name)
+                          ? "xls"
+                          : "xlsx";
+            let source = preset ? (await preset.load()).default : customCode;
+            if (parser === "csv") {
+                const helpers = await import("./schemas/statement.js?raw");
+                source = `${helpers.default}\n${source}`;
             }
-        })();
-        if (!data || controller.signal.aborted) {
-            return;
+            if (isBank) {
+                const helpers = await import("./schemas/bank-statement.js?raw");
+                source = `${helpers.default}\n${source}`;
+            } else if (parser === "xlsx") {
+                const helpers = await import("./schemas/statement.js?raw");
+                source = `${helpers.default}\n${source}`;
+            }
+            const result = await runCode(
+                source,
+                file,
+                controller.signal,
+                parser,
+            );
+            const data = readImportData(result);
+            if (
+                !data.items.length &&
+                !data.zenPosts?.length &&
+                !Object.keys(data.meta?.personal ?? {}).length
+            )
+                throw new Error(t("import-no-data"));
+            if (
+                !controller.signal.aborted &&
+                (await previewImport(
+                    data,
+                    target,
+                    isBank
+                        ? { deduplicateBy: "id", sourceCurrency: "CNY" }
+                        : undefined,
+                ))
+            )
+                onConfirm?.(true);
+        } catch (error) {
+            if (!controller.signal.aborted) {
+                const message = String((error as Error).message ?? error);
+                setErrorInfo(message);
+                toast.error(message);
+            }
+        } finally {
+            execution.current = undefined;
+            if (!controller.signal.aborted) setLoading(false);
         }
-        const res = await showImportPreview({
-            bills: data.items,
-            meta: data.meta,
-        });
-        if (!res) {
-            return;
-        }
-        if (res.strategy === "overlap") {
-            // 智能导入时，需要
-        }
-        await importFromPreviewResult(res);
-        if (res.bills.length > 0) {
-            measure("bill_created", {
-                source: "import",
-                item_count: res.bills.length,
-            });
-        }
-        onCancel?.();
     };
     return (
         <PopupLayout
-            title={t("smart-import")}
+            title={t("import-from-other-platforms")}
             onBack={onCancel}
             className="h-full overflow-hidden"
             right={
                 <Button
                     disabled={loading}
                     onClick={() => {
-                        setCustomTransformers(() => {
-                            const prev = customTransformers;
-                            const id = `${t("custom-import-transformer-name")}${(prev?.length ?? 0) + 1}`;
-                            Promise.resolve().then(() => {
-                                setSelected(id);
-                            });
-                            return [
-                                ...(prev ?? []),
-                                {
-                                    id,
-                                    transformerCode: "",
-                                },
-                            ];
-                        });
+                        const index = customTransformers.length;
+                        setCustomTransformers([
+                            ...customTransformers,
+                            {
+                                id: `${t("custom-import-transformer-name")}${index + 1}`,
+                                transformerCode: "",
+                            },
+                        ]);
+                        setSelected(`custom:${index}`);
                     }}
                 >
                     {t("add-new-scheme")}
@@ -215,20 +210,38 @@ export function SmartImport({ onCancel }: { onCancel?: () => void }) {
             <div className="flex gap-3 flex-col flex-1 p-4 overflow-y-auto px-4">
                 <div className="flex gap-2 items-center">
                     <span className="flex-shrink-0">{t("select-scheme")}:</span>
-                    <Select value={selected} onValueChange={setSelected}>
-                        <SelectTrigger>
-                            <SelectValue className="w-[180px]"></SelectValue>
+                    <Select
+                        value={selected}
+                        onValueChange={setSelected}
+                        disabled={loading}
+                    >
+                        <SelectTrigger className="min-w-0 flex-1">
+                            <SelectValue className="min-w-0" />
                         </SelectTrigger>
                         <SelectContent>
-                            {AllTransformers.map(({ id, label }) => (
-                                <SelectItem key={id} value={id}>
-                                    {label ?? id}
+                            {Object.entries(builtinTransformers).map(
+                                ([id, entry]) => (
+                                    <SelectItem key={id} value={id}>
+                                        {t(entry.label)}
+                                    </SelectItem>
+                                ),
+                            )}
+                            {customTransformers.map(({ id }, index) => (
+                                <SelectItem
+                                    key={index}
+                                    value={`custom:${index}`}
+                                >
+                                    {id}
                                 </SelectItem>
                             ))}
                         </SelectContent>
                     </Select>
-                    {!isDefaultTransformer && (
-                        <Button variant="secondary" onClick={toEditName}>
+                    {!preset && (
+                        <Button
+                            variant="secondary"
+                            disabled={loading}
+                            onClick={toEditName}
+                        >
                             {t("rename-scheme")}
                         </Button>
                     )}
@@ -237,6 +250,8 @@ export function SmartImport({ onCancel }: { onCancel?: () => void }) {
                     <span className="flex-shrink-0">{t("bill-file")}:</span>
                     <Input
                         type="file"
+                        accept={acceptedFiles}
+                        disabled={loading}
                         onChange={(e) => {
                             const file = e.currentTarget.files?.item(0);
                             if (file) {
@@ -245,7 +260,12 @@ export function SmartImport({ onCancel }: { onCancel?: () => void }) {
                         }}
                     />
                 </div>
-                {!isDefaultTransformer && (
+                {selected === "cmb" && (
+                    <p className="text-xs opacity-70">
+                        {t("cmb-import-format-hint")}
+                    </p>
+                )}
+                {!preset && (
                     <div className="flex flex-col gap-2">
                         <div className="text-xs opacity-60">
                             {t("step1-prompt-copy")}
@@ -271,10 +291,12 @@ export function SmartImport({ onCancel }: { onCancel?: () => void }) {
                             <textarea
                                 placeholder={t("placeholder-paste-code")}
                                 className="w-full border rounded-md p-1 h-20 resize-none text-sm"
-                                value={selectedTransformer?.transformerCode}
+                                value={custom?.transformerCode ?? ""}
                                 onChange={(e) => {
                                     const newValue = e.currentTarget.value;
-                                    updateTransformerCode(newValue);
+                                    updateTransformer({
+                                        transformerCode: newValue,
+                                    });
                                 }}
                             ></textarea>
                             <div className="flex flex-col gap-2">
@@ -283,7 +305,9 @@ export function SmartImport({ onCancel }: { onCancel?: () => void }) {
                                     onClick={async () => {
                                         const { text } = await readClipboard();
                                         if (text !== null) {
-                                            updateTransformerCode(text);
+                                            updateTransformer({
+                                                transformerCode: text,
+                                            });
                                         }
                                     }}
                                 >
@@ -291,7 +315,11 @@ export function SmartImport({ onCancel }: { onCancel?: () => void }) {
                                 </Button>
                                 <Button
                                     variant="destructive"
-                                    onClick={() => updateTransformerCode("")}
+                                    onClick={() =>
+                                        updateTransformer({
+                                            transformerCode: "",
+                                        })
+                                    }
                                 >
                                     {t("clear")}
                                 </Button>
@@ -318,6 +346,11 @@ export function SmartImport({ onCancel }: { onCancel?: () => void }) {
                         )}
                     </div>
                 )}
+                {preset && errorInfo && (
+                    <p role="alert" className="text-sm text-destructive">
+                        {errorInfo}
+                    </p>
+                )}
             </div>
             <div className="flex-shrink-0 px-4 pb-4 flex justify-end">
                 <Button onClick={toImport} disabled={loading || !file}>
@@ -335,21 +368,24 @@ async function runCode(
     code: string,
     file: File,
     signal: AbortSignal,
-    parser: "csv" | "xlsx" | "custom",
+    parser: "csv" | "xls" | "xlsx" | "custom" | "json",
 ) {
-    const papa = import("papaparse/papaparse.min.js?raw");
+    const papa =
+        parser === "json" || parser === "xls" || parser === "xlsx"
+            ? undefined
+            : import("papaparse/papaparse.min.js?raw");
     const xlsx =
-        parser === "csv"
+        parser === "csv" || parser === "json"
             ? undefined
             : parser === "xlsx"
               ? import("xlsx/dist/xlsx.mini.min.js?raw")
               : import("xlsx/dist/xlsx.full.min.js?raw");
-    const libraries = [
-        {
+    const libraries: { source: string; global: string }[] = [];
+    if (papa)
+        libraries.push({
             source: `(function(){${(await papa).default}\n}).call(globalThis);`,
             global: "Papa",
-        },
-    ];
+        });
     if (xlsx)
         libraries.push({
             source: `(function(){${(await xlsx).default}\n globalThis.XLSX = XLSX; }).call(globalThis);`,
@@ -378,16 +414,3 @@ async function runCode(
     }
     return result;
 }
-
-const checkJSON = (v: unknown) => {
-    if (!v || typeof v !== "object") {
-        throw new Error("result is not an object");
-    }
-    if (!Array.isArray((v as any)["items"])) {
-        throw new Error("the value of key 'items' in result is not an array");
-    }
-    if ((v as ExportedJSON).items.length === 0) {
-        throw new Error("the array value of key 'items's length is 0");
-    }
-    return v as ExportedJSON;
-};

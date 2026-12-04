@@ -9,6 +9,10 @@
 [![PWA](https://img.shields.io/badge/PWA-supported-blue.svg)]()
 [![GitHub Repo](https://img.shields.io/badge/data-storage_on_GitHub-black?logo=github)]()
 
+[![App Store](https://img.shields.io/badge/App%20Store-000000?style=for-the-badge&logo=apple&logoColor=white)](https://apps.apple.com/cn/app/id6764264950)
+[![Google Play](https://img.shields.io/badge/Google%20Play-1A4731?style=for-the-badge&logo=googleplay&logoColor=white)](https://play.google.com/store/apps/details?id=com.glink25.dailycent)
+[![Android APK](https://img.shields.io/badge/Android%20APK-24292F?style=for-the-badge&logo=github&logoColor=white)](https://github.com/glink25/Cent/releases/latest)
+
 Cent is a **completely free, open-source, collaborative accounting Web App**,  
 with cross-platform sync via **GitHub/Gitee, WebDAV, or S3-compatible storage** and support for local offline ledgers.
 

@@ -27,7 +27,7 @@ registerRoute(
     ({ url, request }) =>
         url.origin === self.location.origin &&
         request.destination === "script" &&
-        /\/assets\/(alipay|wechat|statement|papaparse\.min|xlsx\.[^.]+\.min)-[^/]+\.js$/.test(
+        /\/assets\/(alipay|wechat|oncent|ccb|cmb|bank-statement|statement|papaparse\.min|xlsx\.[^.]+\.min)-[^/]+\.js$/.test(
             url.pathname,
         ),
     new CacheFirst({

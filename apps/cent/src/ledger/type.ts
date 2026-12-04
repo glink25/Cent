@@ -144,6 +144,8 @@ export type GlobalMeta = {
 export type ExportedJSON = {
     // 所有的交易记录
     items: Full<Bill>[];
+    // 可选的来源用户显示名，旧备份按用户 ID 识别。
+    users?: { id: Bill["creatorId"]; name: string }[];
     // 额外的配置数据
     meta: GlobalMeta;
     // Zen 数据在新版本完整备份中独立保存；可选以兼容旧备份。
