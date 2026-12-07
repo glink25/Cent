@@ -10,13 +10,13 @@ export const CreateWidgetTool = createTool({
     name: "createWidget",
     effect: "write",
     describe:
-        "创建一个新的 widget 预览。传入符合 widget DSL 规范的代码，弹出 widget 编辑器进行预览与保存。代码必须以 `export default async ({ data, settings, env }) => { ... }` 形式导出，并在文件顶部以注释声明 `@widget-api`、`@name`、`@permissions`。可在 `data` 中读取 billing/budgets/categories/tags 等数据。调用前请先阅读 `widget` skill 了解完整 API。",
+        "在 Widget 编辑器中预览并保存符合 Widget API 2.0 的脚本。文件顶部声明 `@widget-api 2.0`、`@name` 和实际所需的 `@permissions`，用 `export default function Main(ctx)` 返回 DSL 节点。调用前阅读 `widget` skill，使用三端兼容的 DSL 属性和值。",
     argSchema: z.object({
         code: z
             .string()
             .min(1)
             .describe(
-                "Widget 源代码（ES Module 格式），需 default export 一个返回 DSL 节点的 async 函数。",
+                "Widget 源代码（ES Module 格式），默认导出返回 DSL 节点的主视图函数。",
             ),
     }),
     returnSchema: z.object({

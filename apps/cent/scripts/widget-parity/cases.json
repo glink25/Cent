@@ -1,0 +1,160 @@
+[
+  {
+    "id": "372-empty",
+    "source": "accounts-overview-372.js",
+    "steps": [
+      { "text": ["尚未配置账户", "打开设置"] },
+      {
+        "event": { "key": "open-settings" },
+        "calls": [{ "name": "openModal", "params": { "view": "Settings", "params": {}, "title": "账户余额总览 · 设置" } }]
+      },
+      { "view": "Settings", "text": ["显示", "添加账户", "保存配置"] }
+    ]
+  },
+  {
+    "id": "372-configured",
+    "source": "accounts-overview-372.js",
+    "storage": {
+      "homeRows": 1,
+      "accounts": [
+        { "uid": "cash", "name": "现金", "tagId": "cash", "initial": "10" },
+        { "uid": "card", "name": "卡", "tagId": "card", "initial": "0" }
+      ]
+    },
+    "data": {
+      "billing": [{ "id": "oldest", "type": "expense", "amount": 25000, "time": 1699990000000, "tagIds": ["cash"] }],
+      "tags": [{ "id": "cash", "name": "现金" }, { "id": "card", "name": "卡" }]
+    },
+    "steps": [
+      { "text": ["¥7.50", "现金", "1/2"] },
+      { "event": { "key": "next" }, "state": { "page": 1 } },
+      { "text": ["¥7.50", "卡", "2/2"] },
+      {
+        "event": { "key": "settings" },
+        "calls": [{ "name": "openModal", "params": { "view": "Settings", "params": {}, "title": "账户余额总览 · 设置" } }]
+      },
+      { "view": "Settings", "text": ["显示", "添加账户", "保存配置"] },
+      { "event": { "key": "cash-initial", "name": "onChange", "value": "20.00" } },
+      {
+        "event": { "key": "save" },
+        "calls": [
+          { "name": "setStorage", "params": {
+            "version": 6, "unit": "¥", "countIncome": true, "hideZero": false, "monthlyReset": false,
+            "homeRows": 1, "quotaTagId": "", "showAccountQuota": false, "uiScale": 1,
+            "accounts": [
+              { "uid": "cash", "name": "现金", "tagId": "cash", "initial": "20.00" },
+              { "uid": "card", "name": "卡", "tagId": "card", "initial": "0" }
+            ]
+          } },
+          { "name": "closeModal", "params": {} }
+        ]
+      },
+      { "view": "default", "text": ["¥17.50", "2/2"] }
+    ]
+  },
+  {
+    "id": "modal-callbacks",
+    "source": "modal-callbacks.js",
+    "steps": [
+      { "text": ["0", "Bare call", "Return promise", "Await promise"] },
+      {
+        "event": { "key": "bare" },
+        "state": { "count": 1 },
+        "calls": [{ "name": "openModal", "params": { "view": "Editor", "params": { "source": "bare" }, "title": "Editor" } }]
+      },
+      {
+        "event": { "key": "return" },
+        "calls": [{ "name": "openModal", "params": { "view": "Editor", "params": { "source": "return" }, "title": "Editor" } }]
+      },
+      {
+        "event": { "key": "await" },
+        "calls": [{ "name": "openModal", "params": { "view": "Editor", "params": { "source": "await" }, "title": "Editor" } }]
+      },
+      { "view": "Editor", "params": { "source": "bare" }, "text": ["bare", "Save"] },
+      {
+        "event": { "key": "note", "name": "onChange", "value": "草稿" },
+        "state": { "draft": { "note": "草稿", "confirmed": false }, "error": "" }
+      },
+      {
+        "event": { "key": "confirmed", "name": "onChange", "value": true },
+        "state": { "draft": { "note": "草稿", "confirmed": true }, "error": "" }
+      },
+      {
+        "event": { "key": "save" },
+        "hostError": "write failed",
+        "calls": [{ "name": "setStorage", "params": { "note": "草稿", "confirmed": true } }],
+        "state": { "draft": { "note": "草稿", "confirmed": true }, "error": "write failed" }
+      },
+      { "text": ["write failed"] },
+      {
+        "event": { "key": "save" },
+        "calls": [{ "name": "setStorage", "params": { "note": "草稿", "confirmed": true } }, { "name": "closeModal", "params": {} }]
+      }
+    ]
+  },
+  {
+    "id": "layout-and-events",
+    "source": "layout.js",
+    "steps": [
+      { "text": ["固定宽度", "长文本 Long text", "50%", "Reverse"], "keys": ["layout", "sizes", "fixed", "flexible", "relative", "image", "line", "tiles", "a", "b", "name", "echo", "reverse"] },
+      { "event": { "key": "name", "name": "onChange", "value": "长标签 12.34" } },
+      { "event": { "key": "reverse" } },
+      { "text": ["长标签 12.34"], "keys": ["layout", "sizes", "fixed", "flexible", "relative", "image", "line", "tiles", "b", "a", "name", "echo", "reverse"] },
+      { "event": { "key": "tiles", "name": "onChange", "value": "b" }, "error": "Choice is no longer available" },
+      { "event": { "key": "reverse", "stale": true }, "error": "Widget event is no longer available" }
+    ]
+  },
+  {
+    "id": "data-and-filter",
+    "source": "data.js",
+    "data": {
+      "billing": [{ "id": "oldest", "amount": 420000 }],
+      "tags": [{ "id": "cash", "name": "现金" }],
+      "filter": { "billIds": ["last-1", "last-2"] }
+    },
+    "repeatBills": 200,
+    "steps": [
+      { "text": ["201:420000", "1"] },
+      { "view": "Filtered", "text": ["last-1,last-2/201"] },
+      { "mode": "computed", "computedTag": "wc-parity:derived" }
+    ]
+  },
+  {
+    "id": "data-without-grants",
+    "source": "data.js",
+    "steps": [{ "text": ["billing hidden", "tags hidden"] }]
+  },
+  {
+    "id": "375-budget",
+    "source": "budget-375.js",
+    "data": { "billing": [], "budget": [{ "id": "native", "title": "参考预算" }] },
+    "steps": [
+      { "text": ["周期预算", "预算设置"] },
+      { "event": { "key": "settings" }, "calls": [{ "name": "openModal", "params": { "view": "Settings", "params": {}, "title": "预算设置" } }] },
+      { "view": "Settings", "text": ["新增预算", "导入内置预算"] },
+      { "event": { "key": "add" }, "calls": [{ "name": "openModal", "params": { "view": "Editor", "params": {}, "title": "新增预算" } }] },
+      { "view": "Editor", "text": ["预算名称", "开始日期", "参与者", "分类预算"] }
+    ]
+  },
+  {
+    "id": "376-reimbursements",
+    "source": "reimbursements-376.js",
+    "data": { "billing": [{ "id": "expense-1", "type": "expense", "comment": "差旅车票", "amount": 1200000, "time": 1699990000000, "categoryId": "taxi" }] },
+    "steps": [
+      { "text": ["报销夹", "新建报销单", "当前无待结清报销"] },
+      { "event": { "key": "new" }, "calls": [{ "name": "openModal", "params": { "view": "Editor", "params": {}, "title": "新建报销单" } }] },
+      { "view": "Editor", "text": ["报销单名称", "选择已有支出", "保存报销单"] },
+      { "event": { "key": "title", "name": "onChange", "value": "差旅" } },
+      { "event": { "key": "results", "name": "onChange", "value": ["expense-1"] } },
+      {
+        "event": { "key": "save" },
+        "calls": [
+          { "name": "setStorage", "params": { "lastClaim": 1, "claims": [
+            { "id": "claim-1", "created": 1700000000000, "currency": "CNY", "title": "差旅", "payer": "", "billIds": ["expense-1"], "target": null, "note": "" }
+          ] } },
+          { "name": "closeModal", "params": {} }
+        ]
+      }
+    ]
+  }
+]
