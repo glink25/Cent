@@ -8,6 +8,7 @@ import {
     type Dispatch,
     memo,
     type ReactNode,
+    type RefObject,
     type SetStateAction,
     useCallback,
     useContext,
@@ -39,19 +40,21 @@ import {
     conversationTitle,
     hasCurrentResponse,
 } from "./conversation";
+import { conversationDateLabel, groupConversations } from "./conversation-list";
 import { downloadFile, fileFromReply } from "./file-download";
-import { useFollowLatest } from "./follow-latest";
 import { I18nProvider, useI18n } from "./i18n";
 import { decideEnter } from "./ime-enter";
 import type { RuntimeConfig } from "./runtime";
 import {
     type Chat,
+    chatIndicator,
     createConversations,
     EMPTY_INPUT,
     type Input,
 } from "./state";
 import { streamUpdates } from "./stream-updates";
 import { applyThemePreference } from "./theme";
+import { useTranscriptPosition } from "./transcript-position";
 import { changeReceiptFrom, toolError } from "./turn-model";
 import { ConversationTurns, type PendingApproval } from "./turns";
 
@@ -62,6 +65,8 @@ type AssistantContext = {
     conversations: ReturnType<typeof createConversations>;
     loading: boolean;
     ready: boolean;
+    visible: boolean;
+    scrollToTopRef: RefObject<(() => void) | undefined>;
     currentChatId: string;
     setCurrentChatId: (id?: string) => void;
     runtime: RuntimeConfig;
@@ -154,6 +159,7 @@ function ScopedRoot({
         loading,
     } = useStore(conversations.index);
     const current = useStore(conversations.activeStore(currentChatId));
+    const scrollToTopRef = useRef<(() => void) | undefined>(undefined);
     const input = current?.draft ?? EMPTY_INPUT;
     const approval = current?.approval;
     const setInput = useCallback<Dispatch<SetStateAction<Input>>>(
@@ -327,9 +333,14 @@ function ScopedRoot({
             if (!payload.assets.length && !payload.references?.length && !text)
                 return;
             const controller = new AbortController();
-            const update = (apply: Parameters<typeof record.update>[0]) =>
-                record.update((chat) =>
-                    chat.abortController === owner ? apply(chat) : chat,
+            const update = (
+                apply: Parameters<typeof record.update>[0],
+                outcome?: Parameters<typeof record.update>[1],
+            ) =>
+                record.update(
+                    (chat) =>
+                        chat.abortController === owner ? apply(chat) : chat,
+                    outcome,
                 );
             const owner = { abort: () => controller.abort() };
             let approvalQueue: Promise<unknown> = Promise.resolve();
@@ -541,28 +552,36 @@ function ScopedRoot({
             ) => {
                 updates.flush();
                 updates.cancel();
-                update((prev) => ({
-                    ...prev,
-                    pending: false,
-                    status: turnStatus === "completed" ? "completed" : "failed",
-                    approval: undefined,
-                    awaitingResponse: false,
-                    contextStatus: undefined,
-                    pendingContextEvent: undefined,
-                    history: prev.history.map((message) =>
-                        message.role === "user" && message.id === userMessage.id
-                            ? {
-                                  ...message,
-                                  elapsedMs: Date.now() - turnStarted,
-                                  turnStatus,
-                              }
-                            : message,
-                    ),
-                    activity: undefined,
-                    turnStartedAt: undefined,
-                    activeTool: undefined,
-                    abortController: undefined,
-                }));
+                update(
+                    (prev) => ({
+                        ...prev,
+                        pending: false,
+                        status:
+                            turnStatus === "completed" ? "completed" : "failed",
+                        approval: undefined,
+                        awaitingResponse: false,
+                        contextStatus: undefined,
+                        pendingContextEvent: undefined,
+                        history: prev.history.map((message) =>
+                            message.role === "user" &&
+                            message.id === userMessage.id
+                                ? {
+                                      ...message,
+                                      elapsedMs: Date.now() - turnStarted,
+                                      turnStatus,
+                                  }
+                                : message,
+                        ),
+                        activity: undefined,
+                        turnStartedAt: undefined,
+                        activeTool: undefined,
+                        abortController: undefined,
+                    }),
+                    turnStatus === "failed" ||
+                        (turnStatus === "completed" && accepted)
+                        ? turnStatus
+                        : undefined,
+                );
                 void record.flush().catch(showError);
             };
 
@@ -577,6 +596,7 @@ function ScopedRoot({
                 status: "running",
                 awaitingResponse: true,
                 turnStartedAt: turnStarted,
+                latestTurnId: userMessage.id,
                 abortController: owner,
             }));
             try {
@@ -652,13 +672,15 @@ function ScopedRoot({
                 settle(
                     controller.signal.aborted
                         ? "cancelled"
-                        : lastChunk?.status === "running"
+                        : lastChunk?.status !== "completed"
                           ? "failed"
-                          : (lastChunk?.status ?? "failed"),
+                          : "completed",
                 );
             } catch (error) {
-                settle(isAbortError(error) ? "cancelled" : "failed");
-                if (isAbortError(error)) {
+                const cancelled =
+                    controller.signal.aborted && isAbortError(error);
+                settle(cancelled ? "cancelled" : "failed");
+                if (cancelled) {
                     toast.info(
                         runtime.locale === "zh"
                             ? "已停止。已经完成的操作不会自动撤销。"
@@ -727,6 +749,8 @@ function ScopedRoot({
             conversations,
             loading,
             ready,
+            visible,
+            scrollToTopRef,
             currentChatId,
             setCurrentChatId,
             runtime,
@@ -745,6 +769,7 @@ function ScopedRoot({
             conversations,
             loading,
             ready,
+            visible,
             currentChatId,
             setCurrentChatId,
             runtime,
@@ -854,15 +879,76 @@ function ModelSwitcher() {
 const Actions = memo(function Actions() {
     const { conversations, loading, ready, currentChatId, setCurrentChatId } =
         useAssistantContext();
-    const { t } = useI18n();
+    const { locale, t } = useI18n();
     const [isChatMenuOpen, setIsChatMenuOpen] = useState(false);
     const chats = useStore(conversations.index, (state) => state.entries);
+    const groups = isChatMenuOpen ? groupConversations(chats) : undefined;
+    const today = new Date();
     const stateIcons = {
         idle: ["", ""],
         running: ["icon-[mdi--loading] size-4 animate-spin", t("chatRunning")],
         attention: ["size-2 rounded-full bg-yellow-500", t("chatAttention")],
         completed: ["size-2 rounded-full bg-green-500", t("chatCompleted")],
         failed: ["size-2 rounded-full bg-red-500", t("chatFailed")],
+    };
+    const renderChat = (chat: (typeof chats)[number]) => {
+        const title = chat.isBranch
+            ? t("branchChatTitle").replace(
+                  "{{title}}",
+                  chat.title || t("newChat"),
+              )
+            : chat.title || t("newChat");
+        const [icon, label] = stateIcons[chatIndicator(chat)];
+        return (
+            <div
+                key={chat.id}
+                className={`group flex items-center gap-2 rounded-sm px-2 py-1 text-sm hover:bg-accent ${
+                    currentChatId === chat.id ? "bg-accent" : ""
+                }`}
+            >
+                {currentChatId === chat.id && (
+                    <i
+                        aria-hidden="true"
+                        className="icon-[mdi--check] size-4 shrink-0"
+                    ></i>
+                )}
+                <button
+                    type="button"
+                    aria-current={
+                        currentChatId === chat.id ? "true" : undefined
+                    }
+                    onClick={() => {
+                        setCurrentChatId(chat.id);
+                        setIsChatMenuOpen(false);
+                    }}
+                    disabled={loading}
+                    className="min-w-0 flex-1 flex items-center gap-2 text-left !outline-none"
+                >
+                    {icon && (
+                        <span
+                            role="img"
+                            aria-label={label}
+                            title={label}
+                            className={`shrink-0 ${icon}`}
+                        />
+                    )}
+                    <span className="truncate">{title}</span>
+                </button>
+                <button
+                    type="button"
+                    onClick={(event) => {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        void conversations.remove(chat.id).catch(showError);
+                    }}
+                    className="rounded-sm p-1 opacity-60 hover:opacity-100 hover:bg-accent text-foreground/80 flex justify-center items-center"
+                    disabled={loading}
+                    aria-label={t("deleteChat")}
+                >
+                    <i className="icon-[mdi--close] size-4"></i>
+                </button>
+            </div>
+        );
     };
     return (
         <div className="flex items-center">
@@ -892,71 +978,48 @@ const Actions = memo(function Actions() {
                                 {t("noChats")}
                             </div>
                         )}
-                        {chats.map((chat) => {
-                            const title = chat.isBranch
-                                ? t("branchChatTitle").replace(
-                                      "{{title}}",
-                                      chat.title || t("newChat"),
-                                  )
-                                : chat.title || t("newChat");
-                            const [icon, label] = stateIcons[chat.status];
-                            return (
-                                <div
-                                    key={chat.id}
-                                    className={`group flex items-center gap-2 rounded-sm px-2 py-1 text-sm hover:bg-accent ${
-                                        currentChatId === chat.id
-                                            ? "bg-accent"
-                                            : ""
-                                    }`}
-                                >
-                                    {currentChatId === chat.id && (
-                                        <i className="ml-auto icon-[mdi--check]"></i>
-                                    )}
-                                    <button
-                                        type="button"
-                                        onClick={() => {
-                                            setCurrentChatId(chat.id);
-                                            setIsChatMenuOpen(false);
-                                        }}
-                                        disabled={loading}
-                                        className="min-w-0 flex-1 flex items-center gap-2 text-left !outline-none"
+                        {groups &&
+                            Array.from(groups, ([day, group]) => {
+                                const label = conversationDateLabel(
+                                    group.date,
+                                    today,
+                                    locale,
+                                    t,
+                                );
+                                return (
+                                    <section
+                                        key={day ?? "unknown"}
+                                        aria-label={label}
                                     >
-                                        {icon && (
-                                            <span
-                                                role="img"
-                                                aria-label={label}
-                                                title={label}
-                                                className={`shrink-0 ${icon}`}
-                                            />
-                                        )}
-                                        <span className="truncate">
-                                            {title}
-                                        </span>
-                                    </button>
-                                    <button
-                                        type="button"
-                                        onClick={(event) => {
-                                            event.preventDefault();
-                                            event.stopPropagation();
-                                            void conversations
-                                                .remove(chat.id)
-                                                .catch(showError);
-                                        }}
-                                        className="rounded-sm p-1 opacity-60 hover:opacity-100 hover:bg-accent text-foreground/80 flex justify-center items-center"
-                                        disabled={loading}
-                                        aria-label={t("deleteChat")}
-                                    >
-                                        <i className="icon-[mdi--close] size-4"></i>
-                                    </button>
-                                </div>
-                            );
-                        })}
+                                        <div className="px-2 pt-2 pb-1 text-xs font-medium text-muted-foreground">
+                                            {label}
+                                        </div>
+                                        {group.entries.map(renderChat)}
+                                    </section>
+                                );
+                            })}
                     </div>
                 </PopoverContent>
             </Popover>
         </div>
     );
 });
+
+function Title() {
+    const { runtime, scrollToTopRef } = useAssistantContext();
+    const { t } = useI18n();
+    const title = runtime.title ?? t("appTitle");
+    return (
+        <button
+            type="button"
+            aria-label={`${title} · ${t("flowScrollTop")}`}
+            className="inline-flex min-h-6 items-center rounded px-3 focus-visible:outline-2 focus-visible:outline-ring"
+            onClick={() => scrollToTopRef.current?.()}
+        >
+            {title}
+        </button>
+    );
+}
 
 function Content({ hideHeader }: { hideHeader?: boolean } = {}) {
     const {
@@ -966,6 +1029,8 @@ function Content({ hideHeader }: { hideHeader?: boolean } = {}) {
         loading,
         ready,
         currentChatId,
+        visible,
+        scrollToTopRef,
         runtime,
         branchFromReply,
     } = useAssistantContext();
@@ -1062,8 +1127,22 @@ function Content({ hideHeader }: { hideHeader?: boolean } = {}) {
         },
         [runtime.undoChange, currentChatId, conversations],
     );
-    const { containerRef, contentRef, onScroll, resumeFollowing, showLatest } =
-        useFollowLatest(currentChatId, currentChat);
+    const {
+        containerRef,
+        contentRef,
+        onScroll,
+        scrollToTop,
+        scrollToBottom,
+        returnToReading,
+        showReturn,
+    } = useTranscriptPosition(conversations, currentChat, visible && !loading);
+    useLayoutEffect(() => {
+        scrollToTopRef.current = scrollToTop;
+        return () => {
+            if (scrollToTopRef.current === scrollToTop)
+                scrollToTopRef.current = undefined;
+        };
+    }, [scrollToTop, scrollToTopRef]);
     const sendRef = useRef(send);
     sendRef.current = send;
 
@@ -1097,7 +1176,7 @@ function Content({ hideHeader }: { hideHeader?: boolean } = {}) {
         <div className="chaty-root isolate w-full h-full min-h-0 flex-1 flex flex-col overflow-hidden relative bg-background text-foreground [--chaty-composer-top:0.75rem] [--chaty-preset-height:2rem]">
             {!hideHeader && (
                 <header className="relative z-10 shrink-0 flex justify-center items-center py-2 h-12 bg-background">
-                    <div>{runtime.title ?? t("appTitle")}</div>
+                    <Title />
                     <div className="absolute right-2">
                         <Actions />
                     </div>
@@ -1162,17 +1241,17 @@ function Content({ hideHeader }: { hideHeader?: boolean } = {}) {
                         className="absolute inset-x-0 bottom-0 h-12 bg-linear-to-b from-transparent via-background/65 to-background"
                     />
                 )}
-                {showLatest && (
+                {showReturn && (
                     <button
                         type="button"
-                        aria-label={t("flowLatest")}
-                        title={t("flowLatest")}
+                        aria-label={t("flowReadingPosition")}
+                        title={t("flowReadingPosition")}
                         className="pointer-events-auto absolute bottom-3 left-1/2 -translate-x-1/2 grid size-9 place-items-center rounded-full border bg-background shadow"
-                        onClick={resumeFollowing}
+                        onClick={returnToReading}
                     >
                         <i
                             aria-hidden="true"
-                            className="icon-[mdi--arrow-down] size-5"
+                            className="icon-[mdi--arrow-down] size-5 text-foreground"
                         />
                     </button>
                 )}
@@ -1180,7 +1259,15 @@ function Content({ hideHeader }: { hideHeader?: boolean } = {}) {
             {loading ? (
                 <output className="p-3 text-sm">{t("chatLoading")}</output>
             ) : ready && currentChat ? (
-                <Composer fadeAtPresets={fadeAtPresets} />
+                <>
+                    <Composer fadeAtPresets={fadeAtPresets} />
+                    <button
+                        type="button"
+                        aria-label={t("flowScrollBottom")}
+                        className="h-3 w-full shrink-0 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+                        onClick={scrollToBottom}
+                    />
+                </>
             ) : null}
         </div>
     );
@@ -1230,7 +1317,7 @@ const Composer = memo(function Composer({
         };
     }, []);
     return (
-        <div className="pointer-events-none relative w-full shrink-0 px-2 pt-(--chaty-composer-top) pb-3 flex flex-col gap-2">
+        <div className="pointer-events-none relative w-full shrink-0 px-2 pt-(--chaty-composer-top) flex flex-col gap-2">
             {fadeAtPresets && (
                 <div
                     aria-hidden="true"
@@ -1439,6 +1526,7 @@ const MainAssistant = {
     Root,
     Content,
     Actions,
+    Title,
 };
 
 export default MainAssistant;

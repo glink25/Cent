@@ -69,6 +69,7 @@ function ContextMarker({ event }: { event: ContextEvent }) {
 }
 const Turn = memo(
     function Turn({
+        turnId,
         messages,
         active,
         activeTool,
@@ -82,6 +83,7 @@ const Turn = memo(
         contextStatus,
         onBranch,
     }: {
+        turnId: string;
         messages: Message[];
         activity?: RunActivity;
         tools?: Tool[];
@@ -208,11 +210,22 @@ const Turn = memo(
         const outerAnswer = final ?? preview?.answer;
         const receipts = turnReceipts(messages);
         return (
-            <section className="mx-auto w-full max-w-3xl shrink-0 space-y-4 py-4">
-                {user && <MessageBubble message={user} />}
+            <section
+                className="mx-auto w-full max-w-3xl shrink-0 space-y-4 py-4"
+                data-view-turn={turnId}
+            >
+                {user && (
+                    <div data-view-part="prompt">
+                        <MessageBubble message={user} />
+                    </div>
+                )}
                 {markersAfter(user)}
                 {(hasProcess || hasDuration) && (
-                    <Collapsible.Root open={open} onOpenChange={setOpen}>
+                    <Collapsible.Root
+                        open={open}
+                        onOpenChange={setOpen}
+                        data-view-part="process"
+                    >
                         <Collapsible.Trigger asChild>
                             <button
                                 type="button"
@@ -309,11 +322,12 @@ const Turn = memo(
                     />
                 )}
                 {approval && (
-                    <div>
+                    <div data-view-part="approval">
                         <ChangeCard
                             key={approval.proposal.id}
                             proposal={approval.proposal}
                             decide={approval.decide}
+                            autoScroll={false}
                         />
                     </div>
                 )}
@@ -438,6 +452,7 @@ export function ConversationTurns({
             {turns.map((messages, index) => (
                 <Turn
                     key={messages[0]?.id ?? index}
+                    turnId={messages[0]?.id ?? `legacy-${index}`}
                     messages={messages}
                     onBranch={onBranch}
                     approval={

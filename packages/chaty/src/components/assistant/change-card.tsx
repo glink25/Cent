@@ -10,12 +10,14 @@ export function ChangeCard({
     proposal,
     receipt,
     decide,
+    autoScroll = true,
     undo,
     undoDisabled,
 }: {
     proposal: ChangeProposal | ToolAuthorizationRequest;
     receipt?: ChangeReceipt;
     decide?: (approved: boolean, remember?: boolean) => void;
+    autoScroll?: boolean;
     undo?: () => void | Promise<void>;
     undoDisabled?: boolean;
 }) {
@@ -23,8 +25,9 @@ export function ChangeCard({
     const card = useRef<HTMLDivElement>(null);
     const pending = !!decide;
     useEffect(() => {
-        if (pending) card.current?.scrollIntoView({ block: "nearest" });
-    }, [pending]);
+        if (pending && autoScroll)
+            card.current?.scrollIntoView({ block: "nearest" });
+    }, [pending, autoScroll]);
     const [remember, setRemember] = useState(false);
     const status =
         receipt?.status === "undone"

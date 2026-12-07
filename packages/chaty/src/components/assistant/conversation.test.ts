@@ -1,8 +1,46 @@
 import { sourceDigest } from "@glink25/agent-core/assistant/context";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import type { History, Message } from "../../assistant";
 import { branchConversation } from "./conversation";
-import type { Chat } from "./state";
+import { type Chat, createConversations } from "./state";
+
+it("only lists a new chat after an update and keeps its original creation time", async () => {
+    const conversations = createConversations("test", (error) => {
+        throw error;
+    });
+    conversations.index.setState({ ready: true, loading: false });
+    vi.useFakeTimers();
+    try {
+        const createdAt = new Date(2026, 11, 7).getTime();
+        vi.setSystemTime(createdAt);
+
+        const first = conversations.add({
+            id: "first",
+            scope: "test",
+            history: [],
+        });
+        await conversations.select("first");
+        expect(conversations.index.getState().entries).toEqual([]);
+
+        vi.setSystemTime(createdAt + 60_000);
+        conversations.add({ id: "second", scope: "test", history: [] });
+        await conversations.select("second");
+        expect(conversations.index.getState().entries).toEqual([]);
+
+        await conversations.select("first");
+        first.update((chat) => ({
+            ...chat,
+            draft: { text: "Draft", assets: [] },
+        }));
+        first.update((chat) => ({ ...chat, status: "completed" }));
+        expect(conversations.index.getState()).toMatchObject({
+            active: "first",
+            entries: [{ id: "first", createdAt, status: "completed" }],
+        });
+    } finally {
+        vi.useRealTimers();
+    }
+});
 
 it("forks the exact history prefix and keeps only matching context", () => {
     const earlier = { role: "user", raw: "earlier", id: "earlier" } as const;

@@ -294,7 +294,7 @@ export function PreviewAnswer({
 
     const transition = collapsed && fade?.id === answer?.id ? fade : undefined;
     return answer ? (
-        <div className="relative">
+        <div className="relative" data-view-part="reply">
             {transition?.outgoing && (
                 <div
                     key={transition.revision}

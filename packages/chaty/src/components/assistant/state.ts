@@ -9,7 +9,9 @@ import type {
     TurnResult,
 } from "../../assistant";
 import { conversationTitle } from "./conversation";
+import { conversationCreatedAt, validCreationTime } from "./conversation-list";
 import type { PendingApproval } from "./turns";
+import type { ViewPosition } from "./view-position";
 
 export type Input = {
     text: string;
@@ -45,17 +47,42 @@ export type Chat = {
     abortController?: { abort(): void };
 };
 
-type Conversation = Chat & {
+export type Conversation = Chat & {
     draft: Input;
     status: ChatStatus;
     approval?: PendingApproval;
     foreground?: boolean;
+    latestTurnId?: string;
 };
 
 type Entry = Pick<Conversation, "id" | "isBranch" | "status"> & {
     title: string;
+    createdAt?: number;
+    unread?: Outcome;
 };
-type RecordValue = { revision: number; chat: Conversation };
+type Outcome = Extract<ChatStatus, "completed" | "failed">;
+type RecordMeta = {
+    createdAt?: number;
+    viewPosition?: ViewPosition;
+    unread?: Outcome;
+    [key: string]: unknown;
+};
+type RecordValue = {
+    revision: number;
+    chat: Conversation;
+    meta?: RecordMeta;
+};
+type LegacySnapshot = {
+    version: number;
+    state: { chats: Chat[] };
+};
+
+const isWorking = (status: ChatStatus) =>
+    status === "running" || status === "attention";
+
+export function chatIndicator(entry: Pick<Entry, "status" | "unread">) {
+    return isWorking(entry.status) ? entry.status : (entry.unread ?? "idle");
+}
 type IndexState = {
     entries: Entry[];
     active: string;
@@ -115,17 +142,138 @@ function transaction<T>(
     );
 }
 
+function conversationEntry(chat: Conversation, meta?: RecordMeta): Entry {
+    return {
+        id: chat.id,
+        isBranch: chat.isBranch,
+        status: chat.status,
+        title: conversationTitle(chat.history, ""),
+        createdAt: meta?.createdAt,
+        unread: meta?.unread,
+    };
+}
+
+function scopedKeys(prefix: string, namespace: string) {
+    return IDBKeyRange.bound([prefix, namespace], [prefix, namespace, []]);
+}
+
+function readEntries(
+    store: IDBObjectStore,
+    namespace: string,
+    done: (entries: Entry[]) => void,
+) {
+    const summaries = store.getAll(scopedKeys("chat-index", namespace));
+    const keys = store.getAllKeys(scopedKeys("chat-record", namespace));
+    keys.onsuccess = () => {
+        const indexed = new Map(
+            (summaries.result as Entry[]).map((entry) => [entry.id, entry]),
+        );
+        const entries: Entry[] = [];
+        let remaining = keys.result.length;
+        if (!remaining) return done(entries);
+        const finish = () => {
+            if (--remaining === 0) done(entries);
+        };
+
+        for (const key of keys.result) {
+            const [, , id] = key as string[];
+            const cache = indexed.get(id);
+            if (cache && validCreationTime(cache.createdAt)) {
+                entries.push(cache);
+                finish();
+                continue;
+            }
+            const lookup = store.get(key);
+            lookup.onsuccess = () => {
+                const record = lookup.result as RecordValue | undefined;
+                if (record?.chat) {
+                    const createdAt = conversationCreatedAt(
+                        { ...record.chat, createdAt: record.meta?.createdAt },
+                        record.chat.history,
+                    );
+                    entries.push(
+                        conversationEntry(record.chat, {
+                            ...record.meta,
+                            createdAt,
+                            unread: record.meta?.unread ?? cache?.unread,
+                        }),
+                    );
+                }
+                finish();
+            };
+        }
+    };
+}
+
 const storage = {
-    index(scope: string) {
-        return transaction<Entry[]>("readonly", (store, done) => {
-            const request = store.getAll(
-                IDBKeyRange.bound(
-                    ["chat-index", scope],
-                    ["chat-index", scope, []],
-                ),
-            );
-            request.onsuccess = () => done(request.result);
+    migrateLegacy(scope: string | null, namespace: string) {
+        return transaction<void>("readwrite", (store, done) => {
+            const legacyKey = "chaty-conversations-v1";
+            const request = store.get(legacyKey);
+            request.onsuccess = () => {
+                const saved = request.result as LegacySnapshot | undefined;
+                if (!saved || !Array.isArray(saved.state?.chats))
+                    return done(undefined);
+
+                const remaining: Chat[] = [];
+                for (const chat of saved.state.chats) {
+                    if (
+                        chat.scope !== scope ||
+                        !chat.id ||
+                        !Array.isArray(chat.history)
+                    ) {
+                        remaining.push(chat);
+                        continue;
+                    }
+                    const key = ["chat-record", namespace, chat.id];
+                    const existing = store.getKey(key);
+                    existing.onsuccess = () => {
+                        if (existing.result !== undefined) return;
+                        const conversation: Conversation = {
+                            ...chat,
+                            draft: EMPTY_INPUT,
+                            status: "idle",
+                        };
+                        const meta = {
+                            createdAt: conversationCreatedAt(
+                                chat,
+                                chat.history,
+                            ),
+                        };
+                        store.put(
+                            {
+                                revision: 1,
+                                chat: snapshot(conversation),
+                                meta,
+                            } satisfies RecordValue,
+                            key,
+                        );
+                        store.put(conversationEntry(conversation, meta), [
+                            "chat-index",
+                            namespace,
+                            chat.id,
+                        ]);
+                    };
+                }
+                // Consume only this scope's legacy chats in the transaction that imports them.
+                if (remaining.length === 0) store.delete(legacyKey);
+                else if (remaining.length !== saved.state.chats.length) {
+                    store.put(
+                        {
+                            ...saved,
+                            state: { ...saved.state, chats: remaining },
+                        },
+                        legacyKey,
+                    );
+                }
+                done(undefined);
+            };
         });
+    },
+    index(namespace: string) {
+        return transaction<Entry[]>("readonly", (store, done) =>
+            readEntries(store, namespace, done),
+        );
     },
     get(key: IDBValidKey) {
         return transaction<RecordValue | undefined>(
@@ -142,6 +290,7 @@ const storage = {
         expected: number,
         chat?: Conversation,
         entry?: Entry,
+        viewPosition?: ViewPosition,
     ) {
         return transaction<number>("readwrite", (store, done) => {
             const request = store.get(key);
@@ -152,13 +301,40 @@ const storage = {
                 }
                 const revision = expected + 1;
                 if (chat && entry) {
-                    store.put({ revision, chat }, key);
+                    const meta: RecordMeta = { ...request.result?.meta };
+                    if (entry.createdAt !== undefined)
+                        meta.createdAt = entry.createdAt;
+                    if (entry.unread) meta.unread = entry.unread;
+                    else delete meta.unread;
+                    if (viewPosition) meta.viewPosition = viewPosition;
+                    store.put(
+                        { revision, chat, meta } satisfies RecordValue,
+                        key,
+                    );
                     store.put(entry, indexKey);
                 } else {
                     store.delete(key);
                     store.delete(indexKey);
                 }
                 done(revision);
+            };
+        });
+    },
+    saveViewPosition(key: IDBValidKey[], viewPosition: ViewPosition) {
+        return transaction<void>("readwrite", (store, done) => {
+            const request = store.get(key);
+            request.onsuccess = () => {
+                const record = request.result as RecordValue | undefined;
+                // Browsing in another tab must not invalidate conversation writes.
+                if (record)
+                    store.put(
+                        {
+                            ...record,
+                            meta: { ...record.meta, viewPosition },
+                        } satisfies RecordValue,
+                        key,
+                    );
+                done(undefined);
             };
         });
     },
@@ -195,76 +371,126 @@ export function createConversations(
     const indexKey = (id: string) => ["chat-index", namespace, id];
     let selection = 0;
     let closed = false;
+    let viewing: string | undefined;
 
-    function makeRecord(chat: Conversation, initialRevision = 0) {
+    const publish = (entry: Entry) =>
+        index.setState((state) => {
+            const { entries } = state;
+            const old = entries.find((item) => item.id === entry.id);
+            if (
+                old?.status === entry.status &&
+                old?.unread === entry.unread &&
+                old?.createdAt === entry.createdAt &&
+                old?.title === entry.title &&
+                old?.isBranch === entry.isBranch
+            )
+                return state;
+            return {
+                entries: old
+                    ? entries.map((item) =>
+                          item.id === entry.id ? entry : item,
+                      )
+                    : [...entries, entry],
+            };
+        });
+
+    function makeRecord(
+        chat: Conversation,
+        initialRevision = 0,
+        initialMeta?: RecordMeta,
+    ) {
         const store = createStore<Conversation | undefined>(() => chat);
         let revision = initialRevision;
+        let meta = initialMeta;
         let pending: Promise<void> = Promise.resolve();
         let lastWrite = pending;
         let dirty = false;
+        let pendingPosition: ViewPosition | undefined;
         let timer: ReturnType<typeof setTimeout> | undefined;
         let disposed = false;
-        const summary = (value: Conversation): Entry => ({
-            id: value.id,
-            isBranch: value.isBranch,
-            status: value.status,
-            title: conversationTitle(value.history, ""),
-        });
-        const publish = (entry: Entry) =>
-            index.setState((state) => {
-                const { entries } = state;
-                const old = entries.find((item) => item.id === entry.id);
-                if (
-                    old?.status === entry.status &&
-                    old?.title === entry.title &&
-                    old?.isBranch === entry.isBranch
-                )
-                    return state;
-                return {
-                    entries: old
-                        ? entries.map((item) =>
-                              item.id === entry.id ? entry : item,
-                          )
-                        : [...entries, entry],
-                };
-            });
-        const write = (value?: Conversation) => {
+        const summary = (value: Conversation) => conversationEntry(value, meta);
+        const enqueue = (operation: () => Promise<void>) => {
+            lastWrite = pending.then(operation);
+            pending = lastWrite.catch(() => undefined);
+            return lastWrite;
+        };
+        const write = (value?: Conversation, position?: ViewPosition) => {
             const saved = value && snapshot(value);
-            const next = pending.then(async () => {
+            const entry = value && summary(value);
+            return enqueue(async () => {
                 revision = await storage.save(
                     key(chat.id),
                     indexKey(chat.id),
                     revision,
                     saved,
-                    saved && summary(saved),
+                    entry,
+                    position,
                 );
             });
-            lastWrite = next;
-            pending = next.catch(() => undefined);
-            return next;
         };
         const flush = () => {
             if (timer) clearTimeout(timer);
             timer = undefined;
             const value = store.getState();
-            if (disposed || !value || !dirty) return lastWrite;
+            if (disposed || !value) return lastWrite;
+            const position = pendingPosition;
+            pendingPosition = undefined;
+            if (!dirty)
+                return position
+                    ? enqueue(() =>
+                          storage.saveViewPosition(key(chat.id), position),
+                      )
+                    : lastWrite;
             dirty = false;
-            return write(value);
+            return write(value, position);
+        };
+        const scheduleWrite = () => {
+            timer ??= setTimeout(() => {
+                void flush().catch(report);
+            }, 1000);
         };
         return {
             store,
             flush,
-            update(apply: (value: Conversation) => Conversation) {
+            getViewPosition: () => meta?.viewPosition,
+            saveViewPosition(position: ViewPosition) {
+                if (
+                    disposed ||
+                    !store.getState()?.history.length ||
+                    JSON.stringify(meta?.viewPosition) ===
+                        JSON.stringify(position)
+                )
+                    return;
+                meta = { ...meta, viewPosition: position };
+                pendingPosition = position;
+                scheduleWrite();
+            },
+            markViewed() {
+                const value = store.getState();
+                if (disposed || !value || !meta?.unread) return;
+                const { unread: _, ...rest } = meta;
+                meta = rest;
+                publish(summary(value));
+                dirty = true;
+                void flush().catch(report);
+            },
+            update(
+                apply: (value: Conversation) => Conversation,
+                outcome?: Outcome,
+            ) {
                 const before = store.getState();
                 if (!before || disposed) return;
                 const after = apply(before);
                 if (after === before) return;
+                if (
+                    outcome &&
+                    (viewing !== chat.id || index.getState().active !== chat.id)
+                )
+                    meta = { ...meta, unread: outcome };
                 dirty = true;
+                scheduleWrite();
                 store.setState(after, true);
                 publish(summary(after));
-                timer ??= setTimeout(() => {
-                    void flush().catch(report);
-                }, 1000);
             },
             async remove() {
                 clearTimeout(timer);
@@ -283,7 +509,8 @@ export function createConversations(
     }
 
     function add(chat: Chat, draft = EMPTY_INPUT) {
-        const record = makeRecord({ ...chat, draft, status: "idle" });
+        const initial: Conversation = { ...chat, draft, status: "idle" };
+        const record = makeRecord(initial, 0, { createdAt: Date.now() });
         records.set(chat.id, record);
         return record;
     }
@@ -293,12 +520,13 @@ export function createConversations(
         closed = false;
         index.setState({ ready: false, loading: true });
         try {
+            await storage.migrateLegacy(scope, namespace).catch(report);
             const entries = await storage.index(namespace);
             if (closed || token !== selection) return;
             index.setState({
                 entries: entries.map((entry) =>
-                    ["running", "attention"].includes(entry.status)
-                        ? { ...entry, status: "failed" }
+                    isWorking(entry.status)
+                        ? { ...entry, status: "failed", unread: "failed" }
                         : entry,
                 ),
                 ready: true,
@@ -325,9 +553,29 @@ export function createConversations(
             if (closed || token !== selection) return;
             if (!saved) throw new Error("Conversation could not be loaded");
             const chat = saved.chat;
-            if (chat.status === "running" || chat.status === "attention")
-                chat.status = "failed";
-            records.set(id, makeRecord(chat, saved.revision));
+            const interrupted = isWorking(chat.status);
+            const indexed = index
+                .getState()
+                .entries.find((entry) => entry.id === id);
+            const createdAt = conversationCreatedAt(
+                {
+                    ...chat,
+                    createdAt: saved.meta?.createdAt ?? indexed?.createdAt,
+                },
+                chat.history,
+            );
+            records.set(
+                id,
+                makeRecord(
+                    interrupted ? { ...chat, status: "failed" } : chat,
+                    saved.revision,
+                    {
+                        ...saved.meta,
+                        createdAt,
+                        unread: interrupted ? "failed" : saved.meta?.unread,
+                    },
+                ),
+            );
             index.setState({ active: id, loading: false });
         } catch (error) {
             if (token !== selection || closed) return;
@@ -342,6 +590,14 @@ export function createConversations(
         select,
         add,
         get: (id: string) => records.get(id),
+        view(id: string) {
+            if (index.getState().active !== id) return;
+            viewing = id;
+            records.get(id)?.markViewed();
+        },
+        leaveView(id: string) {
+            if (viewing === id) viewing = undefined;
+        },
         activeStore: (id: string) => records.get(id)?.store ?? blank,
         flush() {
             for (const record of records.values())
@@ -376,15 +632,18 @@ export function createConversations(
             chat?.approval?.decide(false);
             chat?.abortController?.abort();
             if (chat?.pending)
-                record.update((value) => ({
-                    ...value,
-                    pending: false,
-                    approval: undefined,
-                    foreground: false,
-                    status: "failed",
-                    awaitingResponse: false,
-                    abortController: undefined,
-                }));
+                record.update(
+                    (value) => ({
+                        ...value,
+                        pending: false,
+                        approval: undefined,
+                        foreground: false,
+                        status: "failed",
+                        awaitingResponse: false,
+                        abortController: undefined,
+                    }),
+                    "failed",
+                );
             void record.flush().catch(report);
         }
     }
