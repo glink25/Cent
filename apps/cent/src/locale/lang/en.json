@@ -774,6 +774,8 @@
   "rate-hint": "Current rate:",
   "sub-category-default-select": "Default selected",
   "widget-settings": "Widget Settings",
+  "widget-list-description": "Manage widgets and their order on Home",
+  "widget-sort-save-failed": "Could not save the widget order. Please try again.",
   "widget-description": "Add JavaScript widgets to view, analyze, and work with your ledger.",
   "widget-showcase": "Widget Showcase",
   "add-widget": "Add Widget",

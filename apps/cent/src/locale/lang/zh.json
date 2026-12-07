@@ -786,6 +786,8 @@
   "rate-hint": "当前计算汇率:",
   "sub-category-default-select": "选中父类时默认选中",
   "widget-settings": "Widget设置",
+  "widget-list-description": "管理小组件及其首页展示顺序",
+  "widget-sort-save-failed": "小组件排序保存失败，请重试",
   "widget-description": "添加 JavaScript 小组件，在账本中查看、分析和处理账单。",
   "widget-showcase": "小组件社区",
   "add-widget": "新增Widget",
