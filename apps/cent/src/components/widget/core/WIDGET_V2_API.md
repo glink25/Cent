@@ -162,7 +162,6 @@ type EffectiveEntry<T> = T | ComputedEntry<T>;
 ## 验证
 
 ```sh
-node --test apps/cent/scripts/widget-runtime.test.mjs
 pnpm --filter cent lint
 ```
 

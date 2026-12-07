@@ -1,6 +1,6 @@
 ## Widget 2.0
 
-新版交互式 API、共享 storage 和 computed 元数据见 [Widget 2.0 API](./core/WIDGET_V2_API.md)。开发前先看[三端兼容规则](./core/WIDGET_V2_API.md#三端兼容性)，完成后可用[按需回归套件](../../../scripts/widget-parity/README.md)验证。下文保留为 1.x 配置表单与展示流程的历史说明。
+新版交互式 API、共享 storage 和 computed 元数据见 [Widget 2.0 API](./core/WIDGET_V2_API.md)。开发前先看[三端兼容规则](./core/WIDGET_V2_API.md#三端兼容性)。下文保留为 1.x 配置表单与展示流程的历史说明。
 
 ## Widget 功能介绍
 
