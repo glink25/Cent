@@ -1,6 +1,5 @@
 import { MainAssistant } from "@glink25/chaty/ui";
 import PopupLayout from "@/layouts/popup-layout";
-import { useIntl } from "@/locale";
 
 export default function AssistantForm({
     onCancel,
@@ -9,10 +8,9 @@ export default function AssistantForm({
     onConfirm?: (v?: any) => void;
     onCancel?: () => void;
 }) {
-    const t = useIntl();
     return (
         <PopupLayout
-            title={t("ai-assistant")}
+            title={<MainAssistant.Title />}
             right={<MainAssistant.Actions />}
             onBack={onCancel}
             className="h-full overflow-hidden"

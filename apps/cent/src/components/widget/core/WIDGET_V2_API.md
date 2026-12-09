@@ -4,6 +4,22 @@
 
 完整示例为[账户与转账](../examples/accounts.js)。账户余额来自账户标签下的账单，转账保存为两笔关联账单，手续费单列。组件提供按账户筛选的统计视图和排除「不计收支」标签的实际收支视图。
 
+## 三端兼容性
+
+同一份脚本面向 Web、iOS 和 Android 的 Cent 应用内小组件。使用本文明确列为可跨端使用的 DSL 节点、属性、值和宿主 API。`.style()` 接收 DSL 样式，浏览器能解析的 CSS 写法不自动成为 Widget API 的一部分。系统键盘、日期与文件选择器和弹窗外壳可以保留原生外观，正文、字段语义与交互结果应一致。系统桌面小组件有独立的展示限制。
+
+- 长度优先用非负数字，单位由宿主按逻辑尺寸解释。需要填充容器宽度时可用 `width: "100%"`，使用其他百分比宽高前应验证目标布局。间距、内边距、边框和圆角使用数字。
+- 使用 `Row`、`Column`、`Container` 及文档化的布局属性。密集网格用固定尺寸和 `gap`，内容过宽时可以减少列数或分页。避免 `clamp()`、`calc()`、`min()`、`max()`、`var()`、`vw`、`vh`、`rem`、CSS Grid、`position`、`overflow` 和任意样式表。
+- 脚本通过 DSL 与 `ctx` 访问宿主，避免依赖 `window`、`document` 或在组件内注入 HTML。
+- 显式标为 Web 专用的能力，例如 `marginBlockStart`，只能用于可省略的视觉增强。省略后仍应能阅读正文、点击控件并完成同一操作。
+
+```js
+// 可跨端显示的固定尺寸单元格
+Container().style({ width: 14, height: 14, borderRadius: 2, background: "theme:surface" });
+```
+
+在窄屏上验证正文、换行和点击区域，再用同一份源码在三端验证首页、弹窗以及组件实际使用的其他入口。有写入时检查成功后的刷新和失败后的草稿。Web 预览只验证当前宿主，三端验证状态应分别记录。
+
 ## 作用域与生命周期
 
 - `GlobalMeta.widgets` 保存代码、授权、实例 ID 和 `storage`，在账本成员之间共享。
@@ -146,7 +162,6 @@ type EffectiveEntry<T> = T | ComputedEntry<T>;
 ## 验证
 
 ```sh
-node --test apps/cent/scripts/widget-runtime.test.mjs
 pnpm --filter cent lint
 ```
 
@@ -154,7 +169,7 @@ Web 版支持上述 DSL 事件、表单与弹窗。
 
 ### 组合布局与原生控件
 
-节点可以用 `.style({...})` 一次设置样式，也可以混用已有链式方法。便携样式采用逻辑尺寸。尺寸、间距、边框使用非负数，宽高也可写百分比。新增属性包括 `wrap`、`grow`、`shrink`、`minWidth`、`maxWidth`、`minHeight`、`paddingX`、`paddingY`、`borderWidth`、`borderColor`、`fontWeight` 和 `textAlign`。`fontWeight` 支持 normal、medium、semibold、bold，`textAlign` 支持 start、center、end。颜色可用十六进制值或宿主主题色 `theme:surface`、`theme:muted`、`theme:border`、`theme:accent`、`theme:onAccent`、`theme:danger`。已有 Web 样式值继续可用。
+节点可以用 `.style({...})` 一次设置样式，也可以混用已有链式方法。样式值遵循上面的三端兼容规则。布局属性包括 `wrap`、`grow`、`shrink`、`minWidth`、`maxWidth`、`minHeight`、`paddingX`、`paddingY`、`borderWidth`、`borderColor`、`fontWeight` 和 `textAlign`。`fontWeight` 支持 `normal`、`medium`、`semibold`、`bold`，`textAlign` 支持 `start`、`center`、`end`。颜色可用十六进制值或宿主主题色 `theme:surface`、`theme:muted`、`theme:border`、`theme:accent`、`theme:onAccent`、`theme:danger`。
 
 - `Button({ label?, disabled?, expanded? }, ...children)` 可组合展示内容。带可读文字时可从内容获取名称，纯图形按钮需提供 label。expanded 用于展开或收起其他内容的操作。
 - `ChoiceGroup({ label, value, onChange, disabled? }, ...choices)` 管理单选。每个 `Choice({ value, label?, disabled?, selectedStyle? }, ...children)` 使用不同的非空字符串 value。作者控制选项布局和选中外观，宿主提供焦点、键盘操作和选中语义。

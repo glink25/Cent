@@ -7,6 +7,21 @@ import type {
     ToolMessage,
 } from "../../assistant";
 
+export function toolError(message: ToolMessage) {
+    const { name, errors, returns } = message.formatted;
+    if (errors !== undefined) return errors;
+    if (
+        (name === "codemode" || name === "playground") &&
+        returns &&
+        typeof returns === "object" &&
+        "success" in returns &&
+        returns.success === false &&
+        "error" in returns &&
+        typeof returns.error === "string"
+    )
+        return returns.error;
+}
+
 export type Activity =
     | { kind: "message"; message: Message }
     | { kind: "tools"; tools: ToolMessage[] }
@@ -18,14 +33,15 @@ export function turnActivity(
 ): Activity[] {
     const result: Activity[] = [];
     for (const message of messages) {
-        if (message.role === "tool") {
+        if (message.role === "tool" && toolError(message) === undefined) {
             const previous = result.at(-1);
             if (previous?.kind === "tools") previous.tools.push(message);
             else result.push({ kind: "tools", tools: [message] });
         } else if (
-            message.role !== "assistant" ||
-            message.formatted.answer ||
-            message.formatted.thought
+            message.role !== "tool" &&
+            (message.role !== "assistant" ||
+                message.formatted.answer ||
+                message.formatted.thought)
         ) {
             result.push({ kind: "message", message });
         }
@@ -68,6 +84,31 @@ export function toolLabel(name: string, tools: Tool[] = []): string {
     return label?.trim() ? label : name;
 }
 
+export function operationLabel(
+    operation: NonNullable<RunActivity["operation"]>,
+    tools: Tool[],
+) {
+    const label = tools.find(({ name }) => name === operation.name)?.label;
+    return label?.trim() || operation.path;
+}
+
+export function operationLabels(
+    operations: NonNullable<RunActivity["operations"]>,
+    tools: Tool[],
+) {
+    return operations
+        .map((operation) => operationLabel(operation, tools))
+        .join(" · ");
+}
+
+export function toolResultLabel(message: ToolMessage, tools: Tool[]) {
+    if (message.formatted.name !== "codemode")
+        return toolLabel(message.formatted.name, tools);
+    return (
+        operationLabels(message.formatted.operations ?? [], tools) || undefined
+    );
+}
+
 export function thoughtTail(text: string) {
     return text.trim().split(/\n+/).filter(Boolean).at(-1)?.slice(-180) ?? "";
 }
@@ -108,6 +149,16 @@ export function turnPreview(
             : undefined;
     const phase = parsedCall ? "preparing" : (activity?.phase ?? "thinking");
     const tool = parsedCall?.name ?? activity?.name;
+    const operations =
+        activity?.operations ??
+        (activity?.operation ? [activity.operation] : []);
+    if (
+        tool === "codemode" &&
+        !operations.length &&
+        (phase === "preparing" || phase === "executing")
+    ) {
+        return { answer, status: "flowRunningCode" as const };
+    }
     if (phase === "preparing" || phase === "executing") {
         return {
             answer,
@@ -115,7 +166,11 @@ export function turnPreview(
                 phase === "preparing"
                     ? ("flowPreparingTool" as const)
                     : ("flowRunningTool" as const),
-            tool: tool ? toolLabel(tool, tools) : undefined,
+            tool: operations.length
+                ? operationLabels(operations, tools)
+                : tool
+                  ? toolLabel(tool, tools)
+                  : undefined,
         };
     }
     if (phase === "answering") return { answer, status: undefined };
@@ -130,21 +185,23 @@ export function turnPreview(
               if (
                   message.role !== "tool" ||
                   message.internal ||
-                  message.formatted.errors !== undefined
+                  toolError(message) !== undefined
               ) {
                   return false;
               }
               const receipt = changeReceiptFrom(message.formatted.returns);
               return !receipt || receipt.status === "applied";
           });
+    const completedLabel =
+        completed?.role === "tool"
+            ? toolResultLabel(completed, tools)
+            : undefined;
     return {
         answer,
         status: "flowThinking" as const,
         thought: thought || undefined,
-        completed:
-            completed?.role === "tool"
-                ? toolLabel(completed.formatted.name, tools)
-                : undefined,
+        completed: completedLabel,
+        completedCode: completed?.role === "tool" && !completedLabel,
     };
 }
 
@@ -170,7 +227,10 @@ export function projectFlow(
                 });
             if (message.formatted.answer)
                 flow.push({ kind: "answer", id, message });
-        } else if (message.role === "tool") {
+        } else if (
+            message.role === "tool" &&
+            toolError(message) === undefined
+        ) {
             const previous = flow.at(-1);
             if (previous?.kind === "tools") previous.tools.push(message);
             else flow.push({ kind: "tools", id, tools: [message] });

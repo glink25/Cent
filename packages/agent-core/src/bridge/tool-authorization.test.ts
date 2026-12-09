@@ -98,6 +98,22 @@ describe("host tool authorization", () => {
         },
     );
 
+    it("honors mandatory host authorization inside Code Mode", async () => {
+        const { context, host, network, toolAuthorization } = setup();
+        const authorizeTool = vi.fn(async () => ({ approved: true }));
+        await host.handler(args, {
+            ...context,
+            surface: "code",
+            toolMode: "code",
+            authorizeTool,
+        });
+        expect(authorizeTool).toHaveBeenCalledTimes(1);
+        expect(
+            toolAuthorization.mock.calls.map(([action]) => action.operation),
+        ).toEqual(["prepare", "decide"]);
+        expect(network).toHaveBeenCalledTimes(1);
+    });
+
     it("requires the authorized surface and hides the tool from old mobile hosts", async () => {
         const { callTool, context, host, toolAuthorization } = setup();
         await expect(host.handler(args, context)).rejects.toThrow(

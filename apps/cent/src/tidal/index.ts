@@ -10,6 +10,7 @@ import {
     StashBucket,
     type StashStorage,
 } from "@/database/stash";
+import { appendChunks, DEFAULT_CHUNK_SIZE } from "./file-format";
 
 export type AssetKey = string;
 
@@ -72,7 +73,7 @@ type Config = {
 export const createTidal = <Item extends BaseItem>({
     storageFactory,
     syncerFactory,
-    itemsPerChunk = 1000,
+    itemsPerChunk = DEFAULT_CHUNK_SIZE,
     entryName = "entry",
 }: {
     storageFactory: (storeFullName: string) => StashStorage;
@@ -329,29 +330,13 @@ export const createTidal = <Item extends BaseItem>({
                                 syncer.transformAsset(file, storeFullName),
                         );
 
-                        const newContent = [
-                            ...(latestChunkContent?.content ?? []),
-                            ...transformed,
-                        ];
-
-                        const startIndex = latestChunk?.startIndex ?? 0;
-                        const chunks: {
-                            path: string;
-                            content: any | null;
-                            sha?: string;
-                        }[] = [];
-                        for (
-                            let i = 0;
-                            i < newContent.length;
-                            i += itemsPerChunk
-                        ) {
-                            const con = newContent.slice(i, i + itemsPerChunk);
-                            const path = `${entryName}-${i + startIndex}.json`;
-                            chunks.push({
-                                path,
-                                content: con,
-                            });
-                        }
+                        const chunks = appendChunks(
+                            entryName,
+                            latestChunk?.startIndex ?? 0,
+                            latestChunkContent?.content ?? [],
+                            transformed,
+                            itemsPerChunk,
+                        );
                         // in overlap mode, ensure we mark remote files that are not in chunks as deleted (content null)
                         if (isOverlap) {
                             [

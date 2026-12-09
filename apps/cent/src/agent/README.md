@@ -5,7 +5,7 @@ The internal Assistant and external Agent API share `runtime.ts`. `operations.ts
 ## Tools
 
 - `discover`: native and code. Lists code operations and JSON schemas.
-- `playground`: native only. Runs an ES module exporting a default function; `tools.NAME(args)` calls declared code operations.
+- `codemode`: accepts an async JavaScript function. Discover supported methods with `codemode.search(query)` and `codemode.describe(path)`.
 - Internal sessions also expose `listSkills` / `loadSkill`. External sessions expose `readDocs`.
 - `query`, `aggregate`, `metadata` and `listLedgerObjects` share the same implementation across chat, Zen and WebMCP. `readBillAttachment` is a direct tool. Widget inspection and validation are also available through Code Mode.
 

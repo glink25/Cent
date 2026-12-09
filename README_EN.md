@@ -9,6 +9,10 @@
 [![PWA](https://img.shields.io/badge/PWA-supported-blue.svg)]()
 [![GitHub Repo](https://img.shields.io/badge/data-storage_on_GitHub-black?logo=github)]()
 
+[![App Store](https://img.shields.io/badge/App%20Store-000000?style=for-the-badge&logo=apple&logoColor=white)](https://apps.apple.com/cn/app/id6764264950)
+[![Google Play](https://img.shields.io/badge/Google%20Play-1A4731?style=for-the-badge&logo=googleplay&logoColor=white)](https://play.google.com/store/apps/details?id=com.glink25.dailycent)
+[![Android APK](https://img.shields.io/badge/Android%20APK-24292F?style=for-the-badge&logo=github&logoColor=white)](https://github.com/glink25/Cent/releases/latest)
+
 Cent is a **completely free, open-source, collaborative accounting Web App**,  
 with cross-platform sync via **GitHub/Gitee, WebDAV, or S3-compatible storage** and support for local offline ledgers.
 
@@ -58,6 +62,22 @@ Cent Web supports **interactive JavaScript widgets** with buttons, forms, and di
 Browse examples and usage guides in [Widget Showcase](https://github.com/glink25/Cent/discussions/categories/widget-showcase). To install a widget, copy its source, go to Settings → Book Settings → Widget Settings, and choose Add Widget. Paste the code, review the permissions, save, and turn on Show in Home. To share your own widget, post its source, use case, installation steps, and screenshots in the showcase.
 
 Widgets can share settings across a ledger and generate categories, tags, and statistics views dynamically. Existing 1.x scripts must be upgraded to 2.0 to run. [API documentation](./apps/cent/src/components/widget/core/WIDGET_V2_API.md) · [Example source](./apps/cent/src/components/widget/examples/accounts.js)
+
+### Connect Codex to Cent!
+
+You can now use Codex or Claude to analyze and update your Cent ledger directly.
+
+```sh
+# Install the Codex skill
+npx -y @glink25/cent-cli skill install --agent codex
+```
+
+```sh
+# List bills. Replace ./my-ledger with the ledger directory containing meta.json.
+npx -y @glink25/cent-cli list --dir ./my-ledger
+```
+
+In a new Codex chat, give it your ledger directory. For example, ask “Use Cent to show last month's expenses in `./my-ledger`.” [CLI guide](./packages/cent-cli/README.md)
 
 ### 🛠️ More Features
 - 📱 **PWA Support**: Install to desktop

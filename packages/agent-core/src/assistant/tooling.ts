@@ -1,15 +1,16 @@
 import { z } from "zod";
+import { createTool } from "./define-tool";
 import { parseWithSchema } from "./shared";
 import systemPromptTemplate from "./system-prompt.md?raw";
 import type {
-    CreateToolInput,
     ResolvedSkill,
     SkillMeta,
     Tool,
     ToolContext,
     ToolMessage,
-    ZodLikeSchema,
 } from "./type";
+
+export { createTool, isZodSchema } from "./define-tool";
 
 const skillMetaSchema = z.object({
     id: z.string(),
@@ -36,16 +37,6 @@ const loadSkillReturnsSchema = z
     .describe(
         "Skill payload including id, name, description, content(markdown).",
     );
-
-export function isZodSchema(schema: unknown): schema is ZodLikeSchema {
-    return (
-        typeof schema === "object" &&
-        schema !== null &&
-        "_def" in schema &&
-        "safeParse" in schema &&
-        typeof (schema as { safeParse?: unknown }).safeParse === "function"
-    );
-}
 
 function stringifyToolPayload(payload: unknown): string {
     try {
@@ -179,27 +170,4 @@ export async function executeToolCall(
             message: error instanceof Error ? error.message : String(error),
         });
     }
-}
-
-export function createTool<
-    ArgsSchema extends ZodLikeSchema,
-    ReturnSchema extends ZodLikeSchema,
->(
-    input: CreateToolInput<ArgsSchema, ReturnSchema>,
-): Tool<z.infer<ArgsSchema>, z.infer<ReturnSchema>> {
-    const { name, describe, argSchema, returnSchema, handler } = input;
-    if (!isZodSchema(returnSchema)) {
-        throw new Error("createTool requires zod schemas for returnSchema.");
-    }
-    return {
-        exposure: input.exposure ?? { code: false, native: false },
-        effect: input.effect ?? "read",
-        label: input.label,
-        endsTurn: input.endsTurn,
-        name,
-        describe,
-        argSchema,
-        returnSchema,
-        handler: handler as any,
-    };
 }

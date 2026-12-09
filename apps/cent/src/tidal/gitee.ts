@@ -9,6 +9,7 @@ import type {
     StoreStructure,
     Syncer,
 } from ".";
+import { serializeStoreFile } from "./file-format";
 
 /**
  * createGiteeSyncer
@@ -289,10 +290,7 @@ export const createGiteeSyncer = (config: {
             if (f.content instanceof File || f.content instanceof Blob) {
                 base64Content = await blobToBase64(f.content as Blob);
             } else {
-                const contentStr =
-                    typeof f.content === "string"
-                        ? f.content
-                        : JSON.stringify(f.content, null, 2);
+                const contentStr = serializeStoreFile(f.content);
                 // convert string to blob then to base64
                 const file = new File(
                     [new Blob([contentStr])],

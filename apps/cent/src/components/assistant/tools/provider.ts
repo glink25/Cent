@@ -4,7 +4,7 @@ import { decodeApiKey } from "@/utils/api-key";
 import { getAIConfig } from "../request";
 
 /**
- * 把用户上传的附件渲染进 user 消息。cent 约定通过 PlaygroundTool 的 getFile 访问，
+ * 把用户上传的附件及序号渲染进 user 消息，
  * 故文案是 cent 专有的，作为 hook 注入给通用 provider。
  */
 function formatUserAssets(assets: File[], startIndex: number): string {
@@ -13,7 +13,7 @@ function formatUserAssets(assets: File[], startIndex: number): string {
         .join(", ");
 
     return `本次用户上传了如下文件：${fileList}。
-你可以通过使用工具 PlaygroundTool，编写代码进行访问，例如使用 getFile(${startIndex}) 获取序号为 ${startIndex} 的文件。`;
+可按序号在当前会话记录中查找文件。`;
 }
 
 /**

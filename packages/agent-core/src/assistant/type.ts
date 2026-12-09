@@ -103,6 +103,7 @@ export type ToolMessage = {
         returns?: unknown;
         errors?: unknown;
         runningTime?: number;
+        operations?: ToolActivity[];
     };
 };
 
@@ -180,7 +181,11 @@ export type ProviderToolCall = {
     thoughtSignature?: string;
 };
 
+export type ToolActivity = { name: string; path: string };
+
 export type RunActivity = {
+    operation?: ToolActivity;
+    operations?: ToolActivity[];
     phase: "thinking" | "answering" | "preparing" | "executing";
     messageId?: string;
     callId?: string;
@@ -246,9 +251,14 @@ export type ToolJsonSchema = Record<string, unknown>;
 
 export type ToolPromptDefinition = string;
 
+export type ToolMode = "code" | "direct";
+
 export type ToolExposure = { code: boolean; native: boolean };
 
 export type ToolContext = {
+    reportToolActivity?: (operation: ToolActivity) => () => void;
+    waitForForeground?: (signal?: AbortSignal) => Promise<void>;
+    toolMode?: ToolMode;
     playgroundFiles?: import("../playground/files").PlaygroundFileStore;
     approveChange?: ApproveChange;
     authorizeTool?: AuthorizeTool;
@@ -259,7 +269,7 @@ export type ToolContext = {
     history: History;
     /**
      * 当前会话注册的全部工具（实际的 Tool 对象，含 handler）。
-     * 某个工具（如 playground）可据此发现并调用其它工具，无需任何硬编码。
+     * 某个工具（如 codemode）可据此发现并调用其它工具，无需任何硬编码。
      */
     tools: Tool[];
 };
@@ -268,6 +278,12 @@ export type Tool<Args = unknown, Returns = unknown> = {
     /** Plain user-facing name, independent of Chaty locale and rendering. */
     label?: string;
     exposure?: ToolExposure;
+    codePath?: string;
+    codeWithoutBatch?: boolean;
+    codeBatchWrites?: boolean;
+    codeApproval?: "authorization" | "foreground";
+    inputJsonSchema?: ToolJsonSchema;
+    outputJsonSchema?: ToolJsonSchema;
     effect?: "read" | "write" | "ui";
     endsTurn?: boolean;
     name: string;
@@ -287,6 +303,10 @@ export type CreateToolInput<
     /** Plain user-facing name, independent of Chaty locale and rendering. */
     label?: string;
     exposure?: ToolExposure;
+    codePath?: string;
+    codeWithoutBatch?: boolean;
+    codeBatchWrites?: boolean;
+    codeApproval?: Tool["codeApproval"];
     effect?: "read" | "write" | "ui";
     endsTurn?: boolean;
     name: string;
@@ -327,10 +347,10 @@ export type ResolvedSkill = SkillMeta & {
     load: () => Promise<string>;
 };
 
-export type NextInput = {
-    message: string;
-    assets?: File[];
-    references?: ConversationReference[];
+export type NextInput = (
+    | { message: string; assets?: File[]; references?: ConversationReference[] }
+    | { userMessage: UserMessage }
+) & {
     /** Optional host-owned cache shared by tools in this turn. */
     resources?: Map<string, unknown>;
 };

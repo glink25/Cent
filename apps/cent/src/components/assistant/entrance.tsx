@@ -198,6 +198,7 @@ export default function AssistantButton() {
         <MainAssistant.Root
             key={assistantScope()}
             runtime={runtime}
+            visible={open}
             references={references.filter(
                 (reference) => reference.hostScope === scopeKey,
             )}

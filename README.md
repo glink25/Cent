@@ -9,6 +9,10 @@
 [![PWA](https://img.shields.io/badge/PWA-supported-blue.svg)]()
 [![GitHub Repo](https://img.shields.io/badge/data-storage_on_GitHub-black?logo=github)]()
 
+[![App Store](https://img.shields.io/badge/App%20Store-000000?style=for-the-badge&logo=apple&logoColor=white)](https://apps.apple.com/cn/app/id6764264950)
+[![Google Play](https://img.shields.io/badge/Google%20Play-1A4731?style=for-the-badge&logo=googleplay&logoColor=white)](https://play.google.com/store/apps/details?id=com.glink25.dailycent)
+[![Android APK](https://img.shields.io/badge/Android%20APK-24292F?style=for-the-badge&logo=github&logoColor=white)](https://github.com/glink25/Cent/releases/latest)
+
 Cent 是一个 **完全免费、开源的多人协作记账 Web App**，  
 可通过 **GitHub/Gitee、WebDAV 或 S3 兼容存储** 跨平台同步，也支持本地离线记账。
 
@@ -58,6 +62,22 @@ Cent Web 支持用 JavaScript 编写带按钮、表单和弹窗的**交互式小
 到 [Widget Showcase 小组件社区](https://github.com/glink25/Cent/discussions/categories/widget-showcase) 浏览示例和使用说明。复制喜欢的小组件源码，在「设置 → 账本设置 → Widget设置」中新增 Widget，粘贴代码、检查权限并保存，再开启「首页展示」。自己写了小组件，也欢迎在社区分享源码、适用场景、安装步骤和界面截图。
 
 小组件可在账本内共享配置，动态生成分类、标签和统计视图。已有 1.x 脚本需要升级至 2.0 才能运行。 [API 文档](./apps/cent/src/components/widget/core/WIDGET_V2_API.md) · [示例源码](./apps/cent/src/components/widget/examples/accounts.js)
+
+### 让Codex接入Cent！
+
+你现在可以直接使用Codex/Claude来分析和写入账本了
+
+```sh
+# 安装 Codex skill
+npx -y @glink25/cent-cli skill install --agent codex
+```
+
+```sh
+# 试着列出账单，把 ./my-ledger 换成含有 meta.json 的账本目录
+npx -y @glink25/cent-cli list --dir ./my-ledger
+```
+
+在新的 Codex 会话中告诉它账本目录，比如「用 Cent 查看 `./my-ledger` 上个月的支出」。[CLI 使用说明](./packages/cent-cli/README.md)
 
 ### 🛠️ 更多功能
 - 📱 **PWA 支持**：可安装到桌面

@@ -1,3 +1,4 @@
+import type { Full } from "@/database/stash";
 import type { Bill } from "@/ledger/type";
 
 export type DataFilter = {
@@ -91,4 +92,23 @@ export function aggregateBills(
     return [...groups]
         .sort(([a], [b]) => (a ?? "").localeCompare(b ?? ""))
         .map(([key, rows]) => ({ key, ...summarizeBills(rows) }));
+}
+
+export function readableBills(items: Bill[]) {
+    return items.filter(
+        (bill) =>
+            typeof bill.id === "string" &&
+            Number.isFinite(bill.time) &&
+            Number.isSafeInteger(bill.amount) &&
+            (bill.type === "income" || bill.type === "expense"),
+    );
+}
+
+export function stripBillStorageFields({
+    __create_at,
+    __update_at,
+    __delete_at,
+    ...bill
+}: Bill & Partial<Full<Bill>>): Bill {
+    return bill;
 }

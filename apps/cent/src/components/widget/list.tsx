@@ -1,6 +1,8 @@
+import { toast } from "sonner";
 import { useWidget } from "@/hooks/use-widget";
 import PopupLayout from "@/layouts/popup-layout";
 import { useIntl } from "@/locale";
+import { isCancelError } from "../confirm/state";
 import modal from "../modal";
 import { showSortableList } from "../sortable";
 import { Button } from "../ui/button";
@@ -19,46 +21,43 @@ export default function WidgetList({ onCancel }: { onCancel?: () => void }) {
             title={t("widget-settings")}
             className="h-full overflow-hidden"
         >
+            <div className="flex items-center justify-between px-2">
+                <div className="px-2 text-xs text-foreground/80">
+                    {t("widget-list-description")}
+                </div>
+                <Button
+                    variant="ghost"
+                    className="p-1 h-fit"
+                    aria-label={t("sort")}
+                    disabled={widgets.length < 2}
+                    onClick={async () => {
+                        try {
+                            const ordered = await showSortableList(
+                                widgets.map(({ id, name }) => ({ id, name })),
+                            );
+                            await reorder(ordered.map(({ id }) => id));
+                        } catch (error) {
+                            if (!isCancelError(error)) {
+                                toast.error(t("widget-sort-save-failed"));
+                            }
+                        }
+                    }}
+                >
+                    <i className="icon-[mdi--reorder-horizontal]" />
+                </Button>
+            </div>
             <div className="flex-1 flex flex-col overflow-hidden">
                 <div className="w-full flex-1 overflow-y-auto flex flex-col gap-2 p-2">
-                    <div className="flex flex-wrap items-center gap-2">
-                        <Button
-                            className="flex-1"
-                            variant="outline"
-                            onClick={async () => {
-                                await showWidgetEdit();
-                            }}
-                        >
-                            <i className="icon-[mdi--add]" />
-                            {t("add-widget")}
-                        </Button>
-                        <Button asChild variant="link">
-                            <a
-                                href="https://github.com/glink25/Cent/discussions/categories/widget-showcase?discussions_q=is%3Aopen+category%3A%22Widget+Showcase%22"
-                                target="_blank"
-                                rel="noopener noreferrer"
-                            >
-                                {t("widget-showcase")}
-                            </a>
-                        </Button>
-                        {widgets.length > 0 && (
-                            <Button
-                                variant="ghost"
-                                className="p-1 h-fit"
-                                onClick={async () => {
-                                    const ordered = await showSortableList(
-                                        widgets.map((w) => ({
-                                            id: w.id,
-                                            name: w.name,
-                                        })),
-                                    );
-                                    await reorder(ordered.map((o) => o.id));
-                                }}
-                            >
-                                <i className="icon-[mdi--reorder-horizontal]"></i>
-                            </Button>
-                        )}
-                    </div>
+                    <Button
+                        variant="outline"
+                        className="shrink-0"
+                        onClick={async () => {
+                            await showWidgetEdit();
+                        }}
+                    >
+                        <i className="icon-[mdi--add]" />
+                        {t("add-widget")}
+                    </Button>
                     {widgets.map((widget) => (
                         <div
                             key={widget.id}
@@ -114,6 +113,19 @@ export default function WidgetList({ onCancel }: { onCancel?: () => void }) {
                             </div>
                         </div>
                     ))}
+                    <Button
+                        asChild
+                        variant="link"
+                        className="self-center shrink-0"
+                    >
+                        <a
+                            href="https://github.com/glink25/Cent/discussions/categories/widget-showcase?discussions_q=is%3Aopen+category%3A%22Widget+Showcase%22"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                        >
+                            {t("widget-showcase")}
+                        </a>
+                    </Button>
                 </div>
             </div>
         </PopupLayout>

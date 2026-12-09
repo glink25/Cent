@@ -8,36 +8,33 @@ import { createTool, finishToolAuthorization } from "@/assistant";
 import { originalFetch } from "@/utils/fetch-proxy";
 import { assistantScope, useAssistantLauncher } from "../launcher";
 
-const maxBytes = 256 * 1024;
-const contentTypes = [
-    "text/plain",
-    "application/x-www-form-urlencoded",
-] as const;
+import { contentTypes, requestWebsite } from "./website-request";
 
+const maxBytes = 256 * 1024;
 export const browserFetchTool = createTool({
     name: "fetch",
     label: "Fetch",
     describe:
-        "Request a public HTTPS resource without credentials. Cross-origin responses are opaque. POST accepts plain text or form-encoded text.",
+        "Request a public HTTPS resource without credentials. Use the user-provided HTTPS proxy URL if needed. The endpoint must allow CORS. Redirects are rejected. POST accepts plain text, form-encoded text, or JSON.",
     effect: "write",
-    exposure: { native: true, code: false },
+    exposure: { native: true, code: true },
+    codeWithoutBatch: true,
+    codeApproval: "authorization",
     argSchema: z.strictObject({
         url: z.url().max(4096),
         method: z.enum(["GET", "HEAD", "POST"]).default("GET"),
         contentType: z.enum(contentTypes).optional(),
         body: z.string().optional(),
+        mode: z.enum(["cors", "no-cors"]).default("cors"),
     }),
-    returnSchema: z.discriminatedUnion("type", [
-        z.object({ type: z.literal("opaque") }),
-        z.object({
-            type: z.literal("http"),
-            status: z.number(),
-            body: z.string(),
-        }),
-    ]),
-    handler: async ({ url, method, body, contentType }, context) => {
+    returnSchema: z.object({
+        type: z.literal("http"),
+        status: z.number(),
+        body: z.string(),
+    }),
+    handler: async ({ url, method, body, contentType, mode }, context) => {
         if (
-            context.surface !== "native" ||
+            (context.surface === "code" && context.toolMode !== "code") ||
             context.source ||
             !context.authorizeTool ||
             !useAssistantLauncher.getState().open
@@ -58,6 +55,11 @@ export const browserFetchTool = createTool({
         ) {
             throw new Error("Only POST accepts body and contentType.");
         }
+        if (mode === "no-cors") {
+            throw new Error(
+                "This tool requires CORS because browsers only support cross-origin no-cors requests with redirect following.",
+            );
+        }
         if (new TextEncoder().encode(body ?? "").length > maxBytes) {
             throw new Error("Request body exceeds 256 KiB.");
         }
@@ -72,6 +74,7 @@ export const browserFetchTool = createTool({
             throw new Error("No active ledger");
         const generation = assistantAuthorizationGeneration(scope);
         const key = JSON.stringify([scope, "chat", "website", target.origin]);
+        const canRemember = method !== "POST";
         const closed = new AbortController();
         const unsubscribe = useAssistantLauncher.subscribe((state) => {
             if (!state.open) closed.abort();
@@ -86,10 +89,18 @@ export const browserFetchTool = createTool({
                 assistantAuthorizationGeneration(scope) !== generation
             )
                 throw new Error("Website authorization expired");
-            return requestWebsite(target, method, body, contentType, signal);
+            return requestWebsite(
+                originalFetch,
+                target,
+                method,
+                body,
+                contentType,
+                signal,
+            );
         };
         try {
-            if (hasAssistantGrant(scope, key)) return await execute();
+            if (canRemember && hasAssistantGrant(scope, key))
+                return await execute();
             return await finishToolAuthorization(
                 {
                     id: crypto.randomUUID(),
@@ -104,7 +115,7 @@ export const browserFetchTool = createTool({
                               }
                             : {}),
                     },
-                    canRemember: true,
+                    canRemember,
                 },
                 async (_id, approved, remember) => {
                     if (!approved)
@@ -115,7 +126,7 @@ export const browserFetchTool = createTool({
                         assistantAuthorizationGeneration(scope) !== generation
                     )
                         throw new Error("Website authorization expired");
-                    if (remember)
+                    if (canRemember && remember)
                         rememberAssistantGrant(scope, key, generation);
                     return execute();
                 },
@@ -127,52 +138,3 @@ export const browserFetchTool = createTool({
         }
     },
 });
-
-async function requestWebsite(
-    target: URL,
-    method: "GET" | "HEAD" | "POST",
-    body: string | undefined,
-    contentType: (typeof contentTypes)[number] | undefined,
-    signal: AbortSignal,
-) {
-    const timeout = AbortSignal.timeout(15_000);
-    const response = await originalFetch(target, {
-        method,
-        body: method === "POST" ? (body ?? "") : undefined,
-        headers:
-            method === "POST"
-                ? { "Content-Type": contentType ?? "text/plain" }
-                : undefined,
-        mode: "no-cors",
-        credentials: "omit",
-        redirect: "error",
-        referrerPolicy: "no-referrer",
-        cache: "no-store",
-        signal: AbortSignal.any([signal, timeout]),
-    });
-    if (response.type === "opaque") return { type: "opaque" } as const;
-    const reader = response.body?.getReader();
-    const decoder = new TextDecoder();
-    let size = 0;
-    let text = "";
-    if (reader) {
-        try {
-            while (true) {
-                const { done, value } = await reader.read();
-                if (done) break;
-                size += value.byteLength;
-                if (size > maxBytes)
-                    throw new Error("Response body exceeds 256 KiB.");
-                text += decoder.decode(value, { stream: true });
-            }
-        } finally {
-            await reader.cancel().catch(() => undefined);
-            reader.releaseLock();
-        }
-    }
-    return {
-        type: "http",
-        status: response.status,
-        body: text + decoder.decode(),
-    } as const;
-}

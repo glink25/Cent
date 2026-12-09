@@ -15,7 +15,13 @@ import { FileDownloadContext } from "./file-download";
 import { Peek, PreviewAnswer, PreviewStatus, Thought, ToolGroup } from "./flow";
 import { useI18n } from "./i18n";
 import { MessageBubble, ReplyActions } from "./message";
-import { projectFlow, turnPreview, turnReceipts } from "./turn-model";
+import {
+    projectFlow,
+    toolError,
+    toolResultLabel,
+    turnPreview,
+    turnReceipts,
+} from "./turn-model";
 
 export type PendingApproval = {
     proposal: ChangeProposal | ToolAuthorizationRequest;
@@ -63,6 +69,7 @@ function ContextMarker({ event }: { event: ContextEvent }) {
 }
 const Turn = memo(
     function Turn({
+        turnId,
         messages,
         active,
         activeTool,
@@ -75,15 +82,14 @@ const Turn = memo(
         startedAt,
         contextStatus,
         onBranch,
-        branchDisabled,
     }: {
+        turnId: string;
         messages: Message[];
         activity?: RunActivity;
         tools?: Tool[];
         startedAt?: number;
         contextStatus?: string;
         onBranch?: (message: Message) => void;
-        branchDisabled?: boolean;
         approval?: PendingApproval;
         undo?: (receipt: ChangeReceipt) => Promise<void>;
         undoDisabled?: boolean;
@@ -182,31 +188,66 @@ const Turn = memo(
                       approval ? "flowApproval" : fallbackStatus,
                   )
                 : undefined;
+        const latestTool =
+            !active && !open
+                ? messages.findLast(
+                      (message) =>
+                          message.role === "tool" &&
+                          toolError(message) === undefined,
+                  )
+                : undefined;
+        const completedCode =
+            latestTool?.role === "tool" &&
+            latestTool.formatted.name === "codemode";
+        const completedLabel = completedCode
+            ? toolResultLabel(latestTool, tools)
+            : undefined;
+        const completedTitle = completedCode
+            ? completedLabel
+                ? `${t("flowDone")} ${completedLabel}`
+                : t("flowCompletedCode")
+            : undefined;
         const outerAnswer = final ?? preview?.answer;
         const receipts = turnReceipts(messages);
         return (
-            <section className="mx-auto w-full max-w-3xl shrink-0 space-y-4 py-4">
-                {user && <MessageBubble message={user} />}
+            <section
+                className="mx-auto w-full max-w-3xl shrink-0 space-y-4 py-4"
+                data-view-turn={turnId}
+            >
+                {user && (
+                    <div data-view-part="prompt">
+                        <MessageBubble message={user} />
+                    </div>
+                )}
                 {markersAfter(user)}
                 {(hasProcess || hasDuration) && (
-                    <Collapsible.Root open={open} onOpenChange={setOpen}>
+                    <Collapsible.Root
+                        open={open}
+                        onOpenChange={setOpen}
+                        data-view-part="process"
+                    >
                         <Collapsible.Trigger asChild>
                             <button
                                 type="button"
                                 aria-expanded={open}
                                 disabled={!hasProcess && !active}
-                                className="flex items-center gap-1.5 py-1 text-sm text-muted-foreground hover:text-foreground"
+                                className="flex max-w-full min-w-0 items-center gap-1.5 py-1 text-sm text-muted-foreground hover:text-foreground"
                             >
                                 <TurnDuration
                                     active={active}
                                     startedAt={startedAt ?? user?.sentAt}
                                     elapsedMs={user?.elapsedMs}
                                 />
+                                {completedTitle && (
+                                    <span
+                                        className="min-w-0 truncate"
+                                        title={completedTitle}
+                                    >
+                                        {completedTitle}
+                                    </span>
+                                )}
                                 {user?.turnStatus === "cancelled" && (
                                     <span>· {t("flowStopped")}</span>
-                                )}
-                                {user?.turnStatus === "failed" && (
-                                    <span>· {t("flowInterrupted")}</span>
                                 )}
                                 <i
                                     className={`icon-[mdi--chevron-right] size-4 transition-transform ${open ? "rotate-90" : ""}`}
@@ -281,11 +322,12 @@ const Turn = memo(
                     />
                 )}
                 {approval && (
-                    <div>
+                    <div data-view-part="approval">
                         <ChangeCard
                             key={approval.proposal.id}
                             proposal={approval.proposal}
                             decide={approval.decide}
+                            autoScroll={false}
                         />
                     </div>
                 )}
@@ -294,14 +336,13 @@ const Turn = memo(
                     active={active}
                     collapsed={!open}
                 />
-                {!active &&
-                    final &&
+                {final &&
                     user?.turnStatus !== "cancelled" &&
                     user?.turnStatus !== "failed" && (
                         <ReplyActions
                             message={final}
                             onBranch={onBranch}
-                            branchDisabled={branchDisabled}
+                            showCopy={!active}
                         />
                     )}
                 {markersAfter(final)}
@@ -386,7 +427,6 @@ export function ConversationTurns({
     startedAt,
     contextStatus,
     onBranch,
-    branchDisabled,
 }: {
     history: History;
     saveFile?: (messageId: string | undefined, path: string) => void;
@@ -395,7 +435,6 @@ export function ConversationTurns({
     startedAt?: number;
     contextStatus?: string;
     onBranch?: (message: Message) => void;
-    branchDisabled?: boolean;
     approval?: PendingApproval;
     undo?: (receipt: ChangeReceipt) => Promise<void>;
     undoDisabled?: boolean;
@@ -413,9 +452,9 @@ export function ConversationTurns({
             {turns.map((messages, index) => (
                 <Turn
                     key={messages[0]?.id ?? index}
+                    turnId={messages[0]?.id ?? `legacy-${index}`}
                     messages={messages}
                     onBranch={onBranch}
-                    branchDisabled={branchDisabled}
                     approval={
                         pending &&
                         index === turns.length - 1 &&

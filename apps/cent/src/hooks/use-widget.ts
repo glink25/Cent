@@ -2,11 +2,15 @@ import { v4 } from "uuid";
 import { useShallow } from "zustand/shallow";
 import compileWidget from "@/components/widget/core/compile";
 import type { Widget } from "@/components/widget/type";
+import { reorderLedgerWidgets } from "@/ledger/widget-order";
 import { measure } from "@/measurement";
+import { useBookStore } from "@/store/book";
 import { useLedgerStore } from "@/store/ledger";
 import { useUserStore } from "@/store/user";
 
 export function useWidget() {
+    const bookId = useBookStore((state) => state.currentBookId);
+    const userId = useUserStore((state) => state.id);
     const widgets = useLedgerStore(
         useShallow((state) => state.infos?.meta.widgets ?? []),
     );
@@ -68,34 +72,35 @@ export function useWidget() {
     };
 
     const reorder = async (orderedIds: string[]) => {
+        const assertSameLedger = () => {
+            if (
+                useBookStore.getState().currentBookId !== bookId ||
+                useUserStore.getState().id !== userId
+            ) {
+                throw new Error("Ledger or account changed");
+            }
+        };
+        assertSameLedger();
         await useLedgerStore.getState().updateGlobalMeta((prev) => {
-            const widgetMap = new Map(
-                (prev.widgets ?? []).map((w) => [w.id, w]),
-            );
-
-            // 根据传入的 ID 顺序重新排序
-            const reordered = orderedIds
-                .map((id) => widgetMap.get(id))
-                .filter((w): w is Widget => w !== undefined);
-
-            return {
-                ...prev,
-                widgets: reordered,
-            };
+            assertSameLedger();
+            return reorderLedgerWidgets(prev, userId, orderedIds);
         });
     };
 
     const get = (id: string) => widgets.find((w) => w.id === id);
 
-    const { id: userId } = useUserStore();
     const homeWidgets = useLedgerStore(
         useShallow((state) => {
-            const personal = state.infos?.meta.personal?.[userId];
-            return (
-                widgets?.filter((widget) =>
-                    personal?.homeWidgets?.includes(widget.id),
-                ) ?? []
+            const meta = state.infos?.meta;
+            const homeIds = meta?.personal?.[userId]?.homeWidgets;
+            if (!homeIds?.length) return [];
+
+            const installed = new Map(
+                (meta?.widgets ?? []).map((widget) => [widget.id, widget]),
             );
+            return [...new Set(homeIds)]
+                .map((id) => installed.get(id))
+                .filter((widget): widget is Widget => widget !== undefined);
         }),
     );
 

@@ -12,6 +12,7 @@
 		"./bridge/*": "./src/bridge/*.ts",
 		"./playground": "./src/playground/index.ts",
 		"./playground/*": "./src/playground/*.ts",
+		"./sandbox/safe": "./src/sandbox/safe.ts",
 		"./ledger-tools": "./src/ledger-tools.ts"
 	},
 	"scripts": {

@@ -1,4 +1,4 @@
-import { createPlaygroundTool } from "@glink25/agent-core/playground";
+import { createCodeModeTool } from "@glink25/agent-core/playground";
 import { createChangeBatch } from "@/agent/changes";
 
-export const PlaygroundTool = createPlaygroundTool(createChangeBatch);
+export const CodeModeTool = createCodeModeTool(createChangeBatch);

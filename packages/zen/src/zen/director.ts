@@ -8,6 +8,7 @@ import {
     type Tool,
     type ToolMessage,
 } from "@glink25/agent-core";
+import { codeModeTerminal } from "@glink25/agent-core/assistant/session";
 import dayjs from "dayjs";
 import { z } from "zod";
 import type {
@@ -42,7 +43,7 @@ import zenPersonality from "./zen-personality.txt?raw";
 
 const ShowZenStepTool = createTool({
     name: "showZenStep",
-    exposure: { native: true, code: false },
+    exposure: { native: true, code: true },
     effect: "ui",
     endsTurn: true,
     describe:
@@ -57,7 +58,7 @@ function createDecideZenFocusTool(
 ) {
     return createTool({
         name: "decideZenFocus",
-        exposure: { native: true, code: false },
+        exposure: { native: true, code: true },
         effect: "ui",
         describe:
             "Choose the bill review period for this Zen session. Use this when you decide the session should focus on a non-default time range, or when you want to state the period explicitly before rendering UI.",
@@ -95,10 +96,17 @@ function getLatestZenStep(history: History): ZenUIStep | undefined {
     const toolMessages = history.filter(
         (message) =>
             message.role === "tool" &&
-            message.formatted.name === ShowZenStepTool.name,
+            [ShowZenStepTool.name, "codemode"].includes(message.formatted.name),
     ) as ToolMessage[];
     for (const message of [...toolMessages].reverse()) {
-        const parsed = ZenUIStepSchema.safeParse(message.formatted.returns);
+        const returned = message.formatted.returns;
+        const terminal =
+            message.formatted.name === "codemode"
+                ? codeModeTerminal(returned)
+                : undefined;
+        const parsed = ZenUIStepSchema.safeParse(
+            terminal?.name === ShowZenStepTool.name ? terminal.value : returned,
+        );
         if (parsed.success) return parsed.data;
     }
     return undefined;
@@ -271,6 +279,7 @@ export async function requestNextZenStep({
     context,
     provider,
     hostTools = [],
+    toolMode,
     skills = [],
     listPosts,
     resources = new Map<string, unknown>(),
@@ -285,6 +294,7 @@ export async function requestNextZenStep({
     context: ZenContext;
     provider?: Provider;
     hostTools?: Tool[];
+    toolMode?: "code" | "direct";
     skills?: SkillInput[];
     listPosts?: ZenRuntimeHost["listZenPosts"];
     resources?: Map<string, unknown>;
@@ -358,7 +368,14 @@ export async function requestNextZenStep({
             provider,
             tools,
             skills,
-            systemPrompt,
+            systemPrompt:
+                toolMode === "code"
+                    ? systemPrompt
+                          .replaceAll("showZenStep", "zen.showStep")
+                          .replaceAll("decideZenFocus", "zen.decideFocus") +
+                      "\nCall zen.showStep inside codemode to end the turn."
+                    : systemPrompt,
+            toolMode,
             configId,
         });
         signal?.throwIfAborted();

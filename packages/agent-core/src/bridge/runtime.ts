@@ -57,6 +57,8 @@ export type RuntimeConfig = {
     subscribeReferenceDeliveries?: ReferenceDeliverySubscriber;
     undoChange?: (id: string) => Promise<ChangeReceipt>;
     contextPolicy?: ContextPolicy;
+    toolMode?: "code" | "direct";
+    directTools?: readonly string[];
     tools: Tool[];
     skills: SkillInput[];
     systemPrompt?: string;

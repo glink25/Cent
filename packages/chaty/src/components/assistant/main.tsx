@@ -8,6 +8,7 @@ import {
     type Dispatch,
     memo,
     type ReactNode,
+    type RefObject,
     type SetStateAction,
     useCallback,
     useContext,
@@ -18,13 +19,14 @@ import {
     useState,
 } from "react";
 import { toast } from "sonner";
-import { useShallow } from "zustand/react/shallow";
+import { useStore } from "zustand";
 import { shallow } from "zustand/shallow";
 import {
     type ApproveChange,
     type ChangeReceipt,
     type ConversationReference,
     createSession,
+    createUserMessage,
     type History,
     type Message,
     type TurnResult,
@@ -38,35 +40,35 @@ import {
     conversationTitle,
     hasCurrentResponse,
 } from "./conversation";
+import { conversationDateLabel, groupConversations } from "./conversation-list";
 import { downloadFile, fileFromReply } from "./file-download";
-import { useFollowLatest } from "./follow-latest";
 import { I18nProvider, useI18n } from "./i18n";
 import { decideEnter } from "./ime-enter";
 import type { RuntimeConfig } from "./runtime";
 import {
     type Chat,
-    flushChatCheckpoints,
-    useAssistantChatStore,
+    chatIndicator,
+    createConversations,
+    EMPTY_INPUT,
+    type Input,
 } from "./state";
 import { streamUpdates } from "./stream-updates";
 import { applyThemePreference } from "./theme";
-import { changeReceiptFrom } from "./turn-model";
+import { useTranscriptPosition } from "./transcript-position";
+import { changeReceiptFrom, toolError } from "./turn-model";
 import { ConversationTurns, type PendingApproval } from "./turns";
-
-type Input = {
-    text: string;
-    assets: File[];
-    references?: ConversationReference[];
-    receivedDeliveryIds?: string[];
-};
 
 type AssistantContext = {
     input: Input;
     approval?: PendingApproval;
     setInput: Dispatch<SetStateAction<Input>>;
-    setChats: (updater: SetStateAction<Chat[]>) => void;
-    currentChatId: Chat["id"] | undefined;
-    setCurrentChatId: Dispatch<SetStateAction<Chat["id"] | undefined>>;
+    conversations: ReturnType<typeof createConversations>;
+    loading: boolean;
+    ready: boolean;
+    visible: boolean;
+    scrollToTopRef: RefObject<(() => void) | undefined>;
+    currentChatId: string;
+    setCurrentChatId: (id?: string) => void;
     runtime: RuntimeConfig;
     selectedConfigId?: string;
     setSelectedConfigId: (configId: string) => void;
@@ -77,7 +79,6 @@ type AssistantContext = {
     rerunToolCall: (messageIndex: number) => void;
 };
 
-const EMPTY_INPUT: Input = { text: "", assets: [] };
 const AssistantContext = createContext<AssistantContext | null>(null);
 
 const useAssistantContext = () => {
@@ -130,117 +131,127 @@ function isAbortError(error: unknown) {
     );
 }
 
-function Root({
+function ScopedRoot({
     children,
     runtime,
     selectedConfigId: controlledConfigId,
     onConfigChange,
     references,
     onReferencesConsumed,
+    visible = true,
 }: {
     children?: ReactNode;
     runtime: RuntimeConfig;
+    visible?: boolean;
     /** 受控的模型选择。传入时由宿主托管（如 cent 写回 ledger）；不传则内部管理。 */
     selectedConfigId?: string;
     onConfigChange?: (configId: string) => void;
     references?: ConversationReference[];
     onReferencesConsumed?: () => void;
 }) {
-    const [approval, setApproval] = useState<PendingApproval>();
-    const pendingApproval = useRef<PendingApproval>(undefined);
-    const requestApproval = useCallback(
-        (
-            proposal: PendingApproval["proposal"],
-            signal?: AbortSignal,
-            call?: PendingApproval["call"],
-        ): ReturnType<ApproveChange> => {
-            if (signal?.aborted || pendingApproval.current)
-                return Promise.resolve({ approved: false });
-            return new Promise((resolve) => {
-                const decide = (approved: boolean, remember?: boolean) => {
-                    if (pendingApproval.current?.proposal.id !== proposal.id)
-                        return;
-                    pendingApproval.current = undefined;
-                    clearTimeout(timeout);
-                    signal?.removeEventListener("abort", cancel);
-                    setApproval(undefined);
-                    resolve({ approved, remember });
-                    void flushChatCheckpoints();
-                };
-                const cancel = () => decide(false);
-                const timeout = setTimeout(cancel, 120_000);
-                const request = { proposal, decide, call };
-                signal?.addEventListener("abort", cancel, { once: true });
-                pendingApproval.current = request;
-                setApproval(request);
+    const scope = runtime.scope ?? null;
+    const [conversations] = useState(() =>
+        createConversations(scope, showError),
+    );
+    const {
+        active: currentChatId,
+        ready,
+        loading,
+    } = useStore(conversations.index);
+    const current = useStore(conversations.activeStore(currentChatId));
+    const scrollToTopRef = useRef<(() => void) | undefined>(undefined);
+    const input = current?.draft ?? EMPTY_INPUT;
+    const approval = current?.approval;
+    const setInput = useCallback<Dispatch<SetStateAction<Input>>>(
+        (apply) => {
+            conversations.get(currentChatId)?.update((chat) => {
+                const draft =
+                    typeof apply === "function" ? apply(chat.draft) : apply;
+                return draft === chat.draft ? chat : { ...chat, draft };
             });
         },
-        [],
+        [conversations, currentChatId],
+    );
+    const setCurrentChatId = useCallback(
+        (id?: string) => {
+            const state = conversations.index.getState();
+            if (!state.ready || state.loading) return;
+            if (!id) {
+                id = createChatId();
+                conversations.add({ id, scope, history: [] });
+            }
+            void conversations.select(id);
+        },
+        [conversations, scope],
     );
     useEffect(() => {
-        const dismiss = () => {
-            const request = pendingApproval.current;
-            if (request && "scope" in request.proposal) request.decide(false);
-        };
-        window.addEventListener("chaty:assistant-hidden", dismiss);
-        return () =>
-            window.removeEventListener("chaty:assistant-hidden", dismiss);
-    }, []);
-    const [input, setInput] = useState<Input>(() => ({
-        ...EMPTY_INPUT,
-        text: runtime.referenceDraft?.text ?? "",
-        references: runtime.referenceDraft?.references.filter(
-            (ref) => ref.hostScope === runtime.scope,
-        ),
-    }));
-    const deliveries = useRef(new Map<string, (() => void) | null>());
+        void conversations.initialize();
+        return () => conversations.close();
+    }, [conversations]);
+    useEffect(() => {
+        if (ready && !loading && !currentChatId) setCurrentChatId();
+    }, [ready, loading, currentChatId, setCurrentChatId]);
+
+    const deliveries = useRef(
+        new Map<
+            string,
+            {
+                delivery: { id: string; references: ConversationReference[] };
+                acknowledge: () => void;
+            }
+        >(),
+    );
+    const applyDeliveries = useCallback(() => {
+        const { active, loading } = conversations.index.getState();
+        const record = conversations.get(active);
+        if (loading || !record) return;
+        const queued = [...deliveries.current.values()];
+        deliveries.current.clear();
+        for (const { delivery, acknowledge } of queued) {
+            record.update((chat) => ({
+                ...chat,
+                draft: {
+                    ...chat.draft,
+                    references: mergeReferences([
+                        ...(chat.draft.references ?? []),
+                        ...delivery.references.filter(
+                            (ref) => ref.hostScope === runtime.scope,
+                        ),
+                    ]),
+                },
+            }));
+            void record.flush().then(acknowledge, showError);
+        }
+    }, [conversations, runtime.scope]);
     useEffect(
         () =>
             runtime.subscribeReferenceDeliveries?.((delivery, acknowledge) => {
-                const known = deliveries.current.get(delivery.id);
-                if (known === null) {
-                    acknowledge();
-                    return;
-                }
-                deliveries.current.set(delivery.id, acknowledge);
-                if (known) return;
-                const incoming = delivery.references
-                    .filter((ref) => ref.hostScope === runtime.scope)
-                    .map((ref) => ({ ...ref }));
-                setInput((value) => ({
-                    ...value,
-                    receivedDeliveryIds: [
-                        ...(value.receivedDeliveryIds ?? []),
-                        delivery.id,
-                    ],
-                    references: mergeReferences([
-                        ...(value.references ?? []),
-                        ...incoming,
-                    ]),
-                }));
+                deliveries.current.set(delivery.id, { delivery, acknowledge });
+                applyDeliveries();
             }),
-        [runtime.scope, runtime.subscribeReferenceDeliveries],
+        [runtime.subscribeReferenceDeliveries, applyDeliveries],
     );
     useEffect(() => {
-        runtime.saveReferenceDraft?.({
-            text: input.text,
-            references: input.references ?? [],
-        });
-        for (const id of input.receivedDeliveryIds ?? []) {
-            const acknowledge = deliveries.current.get(id);
-            if (!acknowledge) continue;
-            deliveries.current.set(id, null);
-            acknowledge();
-        }
-    }, [
-        runtime.saveReferenceDraft,
-        input.text,
-        input.references,
-        input.receivedDeliveryIds,
-    ]);
-    const [currentChatId, setCurrentChatId] = useState<Chat["id"]>();
-    const sendingRef = useRef(false);
-    const activeRequestsRef = useRef(new Set<{ abort: () => void }>());
+        if (ready && !loading && currentChatId) applyDeliveries();
+    }, [ready, loading, currentChatId, applyDeliveries]);
+    useEffect(() => {
+        const stop = () => conversations.stop();
+        const save = () => {
+            if (document.visibilityState === "hidden") conversations.flush();
+        };
+        window.addEventListener("chaty:assistant-hidden", stop);
+        window.addEventListener("pagehide", stop);
+        document.addEventListener("visibilitychange", save);
+        return () => {
+            window.removeEventListener("chaty:assistant-hidden", stop);
+            window.removeEventListener("pagehide", stop);
+            document.removeEventListener("visibilitychange", save);
+        };
+    }, [conversations]);
+    useEffect(() => {
+        if (!visible) conversations.stop();
+    }, [visible, conversations]);
+
     const initialConfigId = useMemo(() => {
         const fallbackConfigId = runtime.configs[0]?.id;
         return runtime.configs.some(
@@ -263,44 +274,10 @@ function Root({
         },
         [isConfigControlled, onConfigChange],
     );
-    const setAllChats = useAssistantChatStore((s) => s.setChats);
-    const scope = runtime.scope ?? null;
-    const pending = useAssistantChatStore((state) =>
-        state.chats.some(
-            (chat) =>
-                chat.id === currentChatId &&
-                chat.scope === scope &&
-                chat.pending,
-        ),
-    );
     const readCurrentChat = useCallback(
-        () =>
-            useAssistantChatStore
-                .getState()
-                .chats.find(
-                    (chat) => chat.id === currentChatId && chat.scope === scope,
-                ),
-        [currentChatId, scope],
+        () => conversations.get(currentChatId)?.store.getState(),
+        [conversations, currentChatId],
     );
-    const setChats = useCallback(
-        (updater: SetStateAction<Chat[]>) => {
-            setAllChats((allChats) => {
-                const current = allChats.filter((chat) => chat.scope === scope);
-                const next =
-                    typeof updater === "function"
-                        ? (updater as (prev: Chat[]) => Chat[])(current)
-                        : updater;
-                return [
-                    ...allChats.filter((chat) => chat.scope !== scope),
-                    ...next.map((chat) =>
-                        chat.scope === scope ? chat : { ...chat, scope },
-                    ),
-                ];
-            });
-        },
-        [scope, setAllChats],
-    );
-
     useEffect(
         () =>
             runtime.hostManagedTheme
@@ -308,84 +285,159 @@ function Root({
                 : applyThemePreference(runtime.theme),
         [runtime.theme, runtime.hostManagedTheme],
     );
-
     useEffect(() => {
-        return () => {
-            for (const request of activeRequestsRef.current) {
-                request.abort();
-            }
-            pendingApproval.current?.decide(false);
-        };
-    }, []);
-
-    useEffect(() => {
-        if (!references?.length) return;
+        if (!references?.length || !ready || loading || !currentChatId) return;
         setInput((value) => ({
             ...value,
             references: mergeReferences([
                 ...(value.references ?? []),
-                ...references.map((ref) => ({ ...ref })),
+                ...references,
             ]),
         }));
         onReferencesConsumed?.();
-    }, [references, onReferencesConsumed]);
+    }, [
+        references,
+        ready,
+        loading,
+        currentChatId,
+        setInput,
+        onReferencesConsumed,
+    ]);
 
     const canSend =
-        !pending &&
+        ready &&
+        !loading &&
+        !!current &&
+        !current.pending &&
         Boolean(
-            input.assets.length > 0 ||
+            input.assets.length ||
                 input.references?.length ||
-                input.text.trim().length > 0,
+                input.text.trim(),
         );
-
-    // updater 形式便于在「新建会话」与「更新流式历史 / pending 状态」间复用。
-    const updateChat = useCallback(
-        (
-            chatId: string,
-            updater: (prev: Chat, exist: boolean) => Chat,
-            create = false,
-        ) => {
-            setChats((prev) => {
-                const index = prev.findIndex((chat) => chat.id === chatId);
-                if (index === -1) {
-                    if (!create) return prev;
-                    return [
-                        ...prev,
-                        updater({ id: chatId, scope, history: [] }, false),
-                    ];
-                }
-                const nextChats = [...prev];
-                nextChats[index] = updater(prev[index], true);
-                return nextChats;
-            });
-        },
-        [scope, setChats],
-    );
 
     const send = useCallback(
         async (nextInput?: Input) => {
-            const currentChat = readCurrentChat();
-            if (sendingRef.current || currentChat?.pending) return;
-            const payload = nextInput ?? input;
-            const text = payload.text.trim();
+            const selection = conversations.index.getState();
             if (
-                !payload.assets.length &&
-                !payload.references?.length &&
-                !text
-            ) {
+                !selection.ready ||
+                selection.loading ||
+                selection.active !== currentChatId ||
+                !visible
+            )
                 return;
-            }
-
-            const prevChat: Chat = currentChat ?? {
-                id: createChatId(),
-                scope,
-                history: [],
+            const record = conversations.get(currentChatId);
+            const prevChat = record?.store.getState();
+            if (!record || !prevChat || prevChat.pending) return;
+            const payload = nextInput ?? prevChat.draft;
+            const text = payload.text.trim();
+            if (!payload.assets.length && !payload.references?.length && !text)
+                return;
+            const controller = new AbortController();
+            const update = (
+                apply: Parameters<typeof record.update>[0],
+                outcome?: Parameters<typeof record.update>[1],
+            ) =>
+                record.update(
+                    (chat) =>
+                        chat.abortController === owner ? apply(chat) : chat,
+                    outcome,
+                );
+            const owner = { abort: () => controller.abort() };
+            let approvalQueue: Promise<unknown> = Promise.resolve();
+            const requestApproval = (
+                proposal: PendingApproval["proposal"],
+                signal?: AbortSignal,
+                call?: PendingApproval["call"],
+            ): ReturnType<ApproveChange> => {
+                if (signal?.aborted || controller.signal.aborted)
+                    return Promise.resolve({ approved: false });
+                return new Promise((resolve) => {
+                    const decide = (approved: boolean, remember?: boolean) => {
+                        if (
+                            record.store.getState()?.approval?.decide !== decide
+                        )
+                            return;
+                        clearTimeout(timeout);
+                        signal?.removeEventListener("abort", cancel);
+                        controller.signal.removeEventListener("abort", cancel);
+                        update((chat) => ({
+                            ...chat,
+                            approval: undefined,
+                            status: chat.foreground ? "attention" : "running",
+                        }));
+                        resolve({ approved, remember });
+                    };
+                    const cancel = () => decide(false);
+                    const timeout = setTimeout(cancel, 120_000);
+                    signal?.addEventListener("abort", cancel, { once: true });
+                    controller.signal.addEventListener("abort", cancel, {
+                        once: true,
+                    });
+                    updates.flush();
+                    update((chat) => ({
+                        ...chat,
+                        approval: { proposal, decide, call },
+                        status: "attention",
+                    }));
+                    if (record.store.getState()?.approval?.decide !== decide) {
+                        clearTimeout(timeout);
+                        signal?.removeEventListener("abort", cancel);
+                        controller.signal.removeEventListener("abort", cancel);
+                        resolve({ approved: false });
+                        return;
+                    }
+                    void record.flush().catch(showError);
+                });
             };
-            const review: typeof requestApproval = (proposal, signal, call) => {
-                updates.flush();
-                void flushChatCheckpoints();
-                setCurrentChatId(prevChat.id);
-                return requestApproval(proposal, signal, call);
+            const review: typeof requestApproval = (...args) => {
+                const next = approvalQueue.then(() => requestApproval(...args));
+                approvalQueue = next.catch(() => undefined);
+                return next;
+            };
+            const waitForForeground = async (signal?: AbortSignal) => {
+                const execution = signal
+                    ? AbortSignal.any([controller.signal, signal])
+                    : controller.signal;
+                const isForeground = () => {
+                    const selection = conversations.index.getState();
+                    return (
+                        selection.active === currentChatId && !selection.loading
+                    );
+                };
+                execution.throwIfAborted();
+                if (isForeground()) return;
+                update((chat) => ({
+                    ...chat,
+                    foreground: true,
+                    status: "attention",
+                }));
+                try {
+                    await new Promise<void>((resolve, reject) => {
+                        const abort = () =>
+                            finish(() => reject(execution.reason));
+                        const finish = (done: () => void) => {
+                            unsubscribe();
+                            execution.removeEventListener("abort", abort);
+                            done();
+                        };
+                        const unsubscribe = conversations.index.subscribe(
+                            () => {
+                                if (isForeground()) finish(resolve);
+                            },
+                        );
+                        execution.addEventListener("abort", abort, {
+                            once: true,
+                        });
+                        if (execution.aborted) abort();
+                        else if (isForeground()) finish(resolve);
+                    });
+                } finally {
+                    update((chat) => ({
+                        ...chat,
+                        foreground: false,
+                        status: chat.approval ? "attention" : "running",
+                    }));
+                }
             };
             const session = createSession({
                 history: prevChat.history,
@@ -394,45 +446,35 @@ function Root({
                 configId: selectedConfigId,
                 playgroundFiles: {
                     read: () => {
-                        const chat = useAssistantChatStore
-                            .getState()
-                            .chats.find(
-                                (item) =>
-                                    item.id === prevChat.id &&
-                                    item.scope === scope,
-                            );
-                        if (!chat?.pending)
+                        const chat = record.store.getState();
+                        if (
+                            !chat?.pending ||
+                            controller.signal.aborted ||
+                            chat.abortController !== owner
+                        )
                             throw new Error("Conversation is closed");
                         return chat.files ?? {};
                     },
                     update: (apply) => {
-                        setChats((chats) => {
-                            const chat = chats.find(
-                                (item) => item.id === prevChat.id,
-                            );
-                            if (!chat?.pending)
-                                throw new Error("Conversation is closed");
-                            const files = apply(chat.files ?? {});
-                            return files === chat.files
-                                ? chats
-                                : chats.map((item) =>
-                                      item === chat ? { ...chat, files } : item,
-                                  );
-                        });
+                        controller.signal.throwIfAborted();
+                        update((chat) => ({
+                            ...chat,
+                            files: apply(chat.files ?? {}),
+                        }));
                     },
                 },
+                waitForForeground,
                 authorizeTool: review,
                 approveChange: review,
             });
-            sendingRef.current = true;
-            setInput(payload);
             let accepted = false;
             let deferredNotified = false;
             const turnStarted = Date.now();
             let lastChunk: TurnResult | undefined;
+            const reportedErrors = new Set<Message>();
             const yieldIfBusy = streamBudget();
             const updates = streamUpdates<TurnResult>((chunk) => {
-                updateChat(prevChat.id, (prev) => {
+                update((prev) => {
                     if (!prev.pending) return prev;
                     const history = accepted
                         ? normalizeHistory(chunk.history, prev.history)
@@ -460,6 +502,10 @@ function Root({
                             : prev.fileCheckpoints;
                     return {
                         ...prev,
+                        draft:
+                            accepted && prev.draft === payload
+                                ? EMPTY_INPUT
+                                : prev.draft,
                         history,
                         fileCheckpoints,
                         activeTool: chunk.activeTool,
@@ -506,65 +552,81 @@ function Root({
             ) => {
                 updates.flush();
                 updates.cancel();
-                updateChat(prevChat.id, (prev) => ({
-                    ...prev,
-                    pending: false,
-                    awaitingResponse: false,
-                    contextStatus: undefined,
-                    pendingContextEvent: undefined,
-                    history: prev.history.map((message, index) =>
-                        accepted &&
-                        index ===
-                            prev.history.findLastIndex((m) => m.role === "user")
-                            ? {
-                                  ...message,
-                                  elapsedMs: Date.now() - turnStarted,
-                                  turnStatus,
-                              }
-                            : message,
-                    ),
-                    activity: undefined,
-                    turnStartedAt: undefined,
-                    activeTool: undefined,
-                    abortController: undefined,
-                }));
-                void flushChatCheckpoints();
-            };
-
-            const request = session({
-                message: text,
-                assets: payload.assets,
-                references: payload.references,
-            });
-            const abort = request.abort;
-            request.abort = () => {
-                updates.flush();
-                updates.cancel();
-                abort();
-            };
-            activeRequestsRef.current.add(request);
-            try {
-                updateChat(
-                    prevChat.id,
-                    (prev, exist) => {
-                        if (!exist) {
-                            Promise.resolve().then(() =>
-                                setCurrentChatId(prevChat.id),
-                            );
-                        }
-                        return {
-                            ...prev,
-                            pending: true,
-                            awaitingResponse: true,
-                            turnStartedAt: turnStarted,
-                            abortController: request,
-                        };
-                    },
-                    true,
+                update(
+                    (prev) => ({
+                        ...prev,
+                        pending: false,
+                        status:
+                            turnStatus === "completed" ? "completed" : "failed",
+                        approval: undefined,
+                        awaitingResponse: false,
+                        contextStatus: undefined,
+                        pendingContextEvent: undefined,
+                        history: prev.history.map((message) =>
+                            message.role === "user" &&
+                            message.id === userMessage.id
+                                ? {
+                                      ...message,
+                                      elapsedMs: Date.now() - turnStarted,
+                                      turnStatus,
+                                  }
+                                : message,
+                        ),
+                        activity: undefined,
+                        turnStartedAt: undefined,
+                        activeTool: undefined,
+                        abortController: undefined,
+                    }),
+                    turnStatus === "failed" ||
+                        (turnStatus === "completed" && accepted)
+                        ? turnStatus
+                        : undefined,
                 );
+                void record.flush().catch(showError);
+            };
 
+            const userMessage = {
+                ...createUserMessage(text, payload.assets),
+                id: createChatId(),
+                references: payload.references,
+            };
+            record.update((chat) => ({
+                ...chat,
+                pending: true,
+                status: "running",
+                awaitingResponse: true,
+                turnStartedAt: turnStarted,
+                latestTurnId: userMessage.id,
+                abortController: owner,
+            }));
+            try {
+                controller.signal.throwIfAborted();
+                const request = session({ userMessage });
+                const abort = () => request.abort();
+                controller.signal.addEventListener("abort", abort, {
+                    once: true,
+                });
+                if (controller.signal.aborted) abort();
                 const stream = await request;
                 for await (const chunk of stream) {
+                    if (controller.signal.aborted) break;
+                    for (const message of chunk.history.slice(
+                        prevChat.history.length,
+                    )) {
+                        if (
+                            message.role !== "tool" ||
+                            reportedErrors.has(message)
+                        )
+                            continue;
+                        const error = toolError(message);
+                        if (error === undefined) continue;
+                        reportedErrors.add(message);
+                        console.warn(
+                            "[Chaty] Tool execution failed",
+                            message.formatted.name,
+                            error,
+                        );
+                    }
                     if (chunk.contextStatus === "compacting")
                         deferredNotified = false;
                     if (
@@ -578,17 +640,14 @@ function Root({
                                 : "Could not summarize; continuing with the original context.",
                         );
                     }
-                    if (!accepted && hasCurrentResponse(chunk.history)) {
-                        accepted = true;
-                        setInput((value) => ({
-                            ...EMPTY_INPUT,
-                            receivedDeliveryIds: value.receivedDeliveryIds,
-                            references: value.references?.filter(
-                                (ref) => !payload.references?.includes(ref),
-                            ),
-                        }));
-                    }
+                    const firstResponse =
+                        !accepted &&
+                        chunk.status !== "failed" &&
+                        chunk.status !== "cancelled" &&
+                        hasCurrentResponse(chunk.history);
+                    if (firstResponse) accepted = true;
                     const immediate =
+                        firstResponse ||
                         chunk.status !== "running" ||
                         chunk.activity?.phase !== lastChunk?.activity?.phase ||
                         chunk.activity?.callId !==
@@ -596,20 +655,32 @@ function Root({
                         chunk.activity?.messageId !==
                             lastChunk?.activity?.messageId ||
                         chunk.activeTool !== lastChunk?.activeTool ||
+                        chunk.activity?.operation?.path !==
+                            lastChunk?.activity?.operation?.path ||
+                        chunk.activity?.operations?.length !==
+                            lastChunk?.activity?.operations?.length ||
                         chunk.contextStatus !== lastChunk?.contextStatus ||
                         !!chunk.contextEvent ||
                         (chunk.history.at(-1)?.role === "tool" &&
                             chunk.history.at(-1) !== lastChunk?.history.at(-1));
                     updates.push(chunk, immediate);
-                    if (immediate) void flushChatCheckpoints();
+                    if (immediate) void record.flush().catch(showError);
                     lastChunk = chunk;
                     const pause = yieldIfBusy();
                     if (pause) await pause;
                 }
-                settle();
+                settle(
+                    controller.signal.aborted
+                        ? "cancelled"
+                        : lastChunk?.status !== "completed"
+                          ? "failed"
+                          : "completed",
+                );
             } catch (error) {
-                settle(isAbortError(error) ? "cancelled" : "failed");
-                if (isAbortError(error)) {
+                const cancelled =
+                    controller.signal.aborted && isAbortError(error);
+                settle(cancelled ? "cancelled" : "failed");
+                if (cancelled) {
                     toast.info(
                         runtime.locale === "zh"
                             ? "已停止。已经完成的操作不会自动撤销。"
@@ -621,21 +692,10 @@ function Root({
                     error instanceof Error ? error.message : String(error);
                 toast.error(message);
             } finally {
-                sendingRef.current = false;
-                activeRequestsRef.current.delete(request);
                 updates.cancel();
             }
         },
-        [
-            input,
-            readCurrentChat,
-            runtime,
-            scope,
-            selectedConfigId,
-            updateChat,
-            setChats,
-            requestApproval,
-        ],
+        [conversations, currentChatId, runtime, selectedConfigId, visible],
     );
 
     const abortCurrentChat = useCallback(() => {
@@ -648,16 +708,17 @@ function Root({
 
     const branchFromReply = useCallback(
         (message: Message) => {
-            if (approval) return false;
             const source = readCurrentChat();
             if (!source) return false;
             const branch = branchConversation(source, message, createChatId());
             if (!branch) return false;
-            setChats((chats) => [...chats, branch]);
+            const record = conversations.add(branch);
+            record.update((chat) => ({ ...chat, status: "completed" }));
+            void record.flush().catch(showError);
             setCurrentChatId(branch.id);
             return true;
         },
-        [approval, readCurrentChat, setChats],
+        [readCurrentChat, conversations, setCurrentChatId],
     );
 
     const rerunToolCall = useCallback(
@@ -674,9 +735,7 @@ function Root({
             try {
                 await session.rerunToolCall(messageIndex);
             } catch (error) {
-                toast.error(
-                    error instanceof Error ? error.message : String(error),
-                );
+                console.warn("[Chaty] Could not rerun tool", error);
             }
         },
         [readCurrentChat, runtime, selectedConfigId],
@@ -687,7 +746,11 @@ function Root({
             approval,
             input,
             setInput,
-            setChats,
+            conversations,
+            loading,
+            ready,
+            visible,
+            scrollToTopRef,
             currentChatId,
             setCurrentChatId,
             runtime,
@@ -702,8 +765,13 @@ function Root({
         [
             approval,
             input,
-            setChats,
+            setInput,
+            conversations,
+            loading,
+            ready,
+            visible,
             currentChatId,
+            setCurrentChatId,
             runtime,
             selectedConfigId,
             setSelectedConfigId,
@@ -726,6 +794,28 @@ function Root({
                 </AssistantContext.Provider>
             </ClipboardContext.Provider>
         </I18nProvider>
+    );
+}
+
+function showError(error: unknown) {
+    const message =
+        error != null &&
+        typeof error === "object" &&
+        "message" in error &&
+        typeof error.message === "string"
+            ? error.message
+            : typeof error === "string"
+              ? error
+              : (JSON.stringify(error) ?? String(error));
+    toast.error(message, { id: message });
+}
+
+function Root(props: Parameters<typeof ScopedRoot>[0]) {
+    return (
+        <ScopedRoot
+            {...props}
+            key={JSON.stringify(props.runtime.scope ?? null)}
+        />
     );
 }
 
@@ -787,40 +877,85 @@ function ModelSwitcher() {
 }
 
 const Actions = memo(function Actions() {
-    const { approval, runtime, setChats, currentChatId, setCurrentChatId } =
+    const { conversations, loading, ready, currentChatId, setCurrentChatId } =
         useAssistantContext();
-    const { t } = useI18n();
+    const { locale, t } = useI18n();
     const [isChatMenuOpen, setIsChatMenuOpen] = useState(false);
-    const titles = useAssistantChatStore(
-        useShallow((state) =>
-            Object.fromEntries(
-                state.chats
-                    .filter((chat) => chat.scope === (runtime.scope ?? null))
-                    .map((chat) => {
-                        const title = conversationTitle(
-                            chat.history,
-                            t("newChat"),
-                        );
-                        return [
-                            chat.id,
-                            chat.isBranch
-                                ? t("branchChatTitle").replace(
-                                      "{{title}}",
-                                      () => title,
-                                  )
-                                : title,
-                        ];
-                    }),
-            ),
-        ),
-    );
-    const chats = Object.entries(titles).map(([id, title]) => ({ id, title }));
-
+    const chats = useStore(conversations.index, (state) => state.entries);
+    const groups = isChatMenuOpen ? groupConversations(chats) : undefined;
+    const today = new Date();
+    const stateIcons = {
+        idle: ["", ""],
+        running: ["icon-[mdi--loading] size-4 animate-spin", t("chatRunning")],
+        attention: ["size-2 rounded-full bg-yellow-500", t("chatAttention")],
+        completed: ["size-2 rounded-full bg-green-500", t("chatCompleted")],
+        failed: ["size-2 rounded-full bg-red-500", t("chatFailed")],
+    };
+    const renderChat = (chat: (typeof chats)[number]) => {
+        const title = chat.isBranch
+            ? t("branchChatTitle").replace(
+                  "{{title}}",
+                  chat.title || t("newChat"),
+              )
+            : chat.title || t("newChat");
+        const [icon, label] = stateIcons[chatIndicator(chat)];
+        return (
+            <div
+                key={chat.id}
+                className={`group flex items-center gap-2 rounded-sm px-2 py-1 text-sm hover:bg-accent ${
+                    currentChatId === chat.id ? "bg-accent" : ""
+                }`}
+            >
+                {currentChatId === chat.id && (
+                    <i
+                        aria-hidden="true"
+                        className="icon-[mdi--check] size-4 shrink-0"
+                    ></i>
+                )}
+                <button
+                    type="button"
+                    aria-current={
+                        currentChatId === chat.id ? "true" : undefined
+                    }
+                    onClick={() => {
+                        setCurrentChatId(chat.id);
+                        setIsChatMenuOpen(false);
+                    }}
+                    disabled={loading}
+                    className="min-w-0 flex-1 flex items-center gap-2 text-left !outline-none"
+                >
+                    {icon && (
+                        <span
+                            role="img"
+                            aria-label={label}
+                            title={label}
+                            className={`shrink-0 ${icon}`}
+                        />
+                    )}
+                    <span className="truncate">{title}</span>
+                </button>
+                <button
+                    type="button"
+                    onClick={(event) => {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        void conversations.remove(chat.id).catch(showError);
+                    }}
+                    className="rounded-sm p-1 opacity-60 hover:opacity-100 hover:bg-accent text-foreground/80 flex justify-center items-center"
+                    disabled={loading}
+                    aria-label={t("deleteChat")}
+                >
+                    <i className="icon-[mdi--close] size-4"></i>
+                </button>
+            </div>
+        );
+    };
     return (
         <div className="flex items-center">
             <Button
                 variant="ghost"
-                disabled={!!approval}
+                disabled={loading || !ready}
+                aria-label={t("newChat")}
                 onClick={() => setCurrentChatId(undefined)}
             >
                 <i className="icon-[mdi--comment-add-outline] size-5"></i>
@@ -829,7 +964,8 @@ const Actions = memo(function Actions() {
                 <PopoverTrigger asChild>
                     <Button
                         variant="ghost"
-                        disabled={!!approval}
+                        disabled={loading || !ready}
+                        aria-label={t("switchChat")}
                         className="border-none shadow-none !text-foreground px-2"
                     >
                         <i className="icon-[mdi--menu] size-5"></i>
@@ -842,62 +978,26 @@ const Actions = memo(function Actions() {
                                 {t("noChats")}
                             </div>
                         )}
-                        {chats.map((chat) => {
-                            const title = chat.title;
-                            return (
-                                <div
-                                    key={chat.id}
-                                    className={`group flex items-center gap-2 rounded-sm px-2 py-1 text-sm hover:bg-accent ${
-                                        currentChatId === chat.id
-                                            ? "bg-accent"
-                                            : ""
-                                    }`}
-                                >
-                                    {currentChatId === chat.id && (
-                                        <i className="ml-auto icon-[mdi--check]"></i>
-                                    )}
-                                    <button
-                                        type="button"
-                                        onClick={() => {
-                                            setCurrentChatId(chat.id);
-                                            setIsChatMenuOpen(false);
-                                        }}
-                                        className="min-w-0 flex-1 flex items-center gap-2 text-left !outline-none"
+                        {groups &&
+                            Array.from(groups, ([day, group]) => {
+                                const label = conversationDateLabel(
+                                    group.date,
+                                    today,
+                                    locale,
+                                    t,
+                                );
+                                return (
+                                    <section
+                                        key={day ?? "unknown"}
+                                        aria-label={label}
                                     >
-                                        <span className="truncate">
-                                            {title}
-                                        </span>
-                                    </button>
-                                    <button
-                                        type="button"
-                                        onClick={(event) => {
-                                            event.preventDefault();
-                                            event.stopPropagation();
-                                            useAssistantChatStore
-                                                .getState()
-                                                .chats.find(
-                                                    (item) =>
-                                                        item.id === chat.id,
-                                                )
-                                                ?.abortController?.abort();
-                                            setChats((prev) =>
-                                                prev.filter(
-                                                    (item) =>
-                                                        item.id !== chat.id,
-                                                ),
-                                            );
-                                            if (currentChatId === chat.id) {
-                                                setCurrentChatId(undefined);
-                                            }
-                                        }}
-                                        className="rounded-sm p-1 opacity-60 hover:opacity-100 hover:bg-accent text-foreground/80 flex justify-center items-center"
-                                        aria-label={t("deleteChat")}
-                                    >
-                                        <i className="icon-[mdi--close] size-4"></i>
-                                    </button>
-                                </div>
-                            );
-                        })}
+                                        <div className="px-2 pt-2 pb-1 text-xs font-medium text-muted-foreground">
+                                            {label}
+                                        </div>
+                                        {group.entries.map(renderChat)}
+                                    </section>
+                                );
+                            })}
                     </div>
                 </PopoverContent>
             </Popover>
@@ -905,12 +1005,32 @@ const Actions = memo(function Actions() {
     );
 });
 
+function Title() {
+    const { runtime, scrollToTopRef } = useAssistantContext();
+    const { t } = useI18n();
+    const title = runtime.title ?? t("appTitle");
+    return (
+        <button
+            type="button"
+            aria-label={`${title} · ${t("flowScrollTop")}`}
+            className="inline-flex min-h-6 items-center rounded px-3 focus-visible:outline-2 focus-visible:outline-ring"
+            onClick={() => scrollToTopRef.current?.()}
+        >
+            {title}
+        </button>
+    );
+}
+
 function Content({ hideHeader }: { hideHeader?: boolean } = {}) {
     const {
         approval,
         send,
-        setChats,
+        conversations,
+        loading,
+        ready,
         currentChatId,
+        visible,
+        scrollToTopRef,
         runtime,
         branchFromReply,
     } = useAssistantContext();
@@ -921,13 +1041,7 @@ function Content({ hideHeader }: { hideHeader?: boolean } = {}) {
         },
         [branchFromReply, t],
     );
-    const currentChat = useAssistantChatStore((state) =>
-        state.chats.find(
-            (chat) =>
-                chat.id === currentChatId &&
-                chat.scope === (runtime.scope ?? null),
-        ),
-    );
+    const currentChat = useStore(conversations.activeStore(currentChatId));
     useEffect(() => {
         const reportFailure = () => toast.error(t("fileDownloadFailed"));
         window.addEventListener("chaty:file-save-failed", reportFailure);
@@ -980,51 +1094,55 @@ function Content({ hideHeader }: { hideHeader?: boolean } = {}) {
                     if (result) toast.error(result.status);
                     return;
                 }
-                setChats((chats) =>
-                    chats.map((chat) =>
-                        chat.id !== currentChatId
-                            ? chat
-                            : {
-                                  ...chat,
-                                  history: chat.history.map((entry) => {
-                                      if (entry.role !== "tool") return entry;
-                                      const previous = changeReceiptFrom(
-                                          entry.formatted.returns,
-                                      );
-                                      if (
-                                          previous?.proposal.id !==
-                                          receipt.proposal.id
-                                      )
-                                          return entry;
-                                      const returns =
-                                          previous === entry.formatted.returns
-                                              ? result
-                                              : {
-                                                    ...(entry.formatted
-                                                        .returns as object),
-                                                    change: result,
-                                                };
-                                      return {
-                                          ...entry,
-                                          formatted: {
-                                              ...entry.formatted,
-                                              returns,
-                                          },
-                                      };
-                                  }),
-                              },
-                    ),
-                );
+                conversations.get(currentChatId)?.update((chat) => ({
+                    ...chat,
+                    history: chat.history.map((entry) => {
+                        if (entry.role !== "tool") return entry;
+                        const previous = changeReceiptFrom(
+                            entry.formatted.returns,
+                        );
+                        if (previous?.proposal.id !== receipt.proposal.id)
+                            return entry;
+                        const returns =
+                            previous === entry.formatted.returns
+                                ? result
+                                : {
+                                      ...(entry.formatted.returns as object),
+                                      change: result,
+                                  };
+                        return {
+                            ...entry,
+                            formatted: {
+                                ...entry.formatted,
+                                returns,
+                            },
+                        };
+                    }),
+                }));
             } catch (error) {
                 toast.error(
                     error instanceof Error ? error.message : String(error),
                 );
             }
         },
-        [runtime.undoChange, currentChatId, setChats],
+        [runtime.undoChange, currentChatId, conversations],
     );
-    const { containerRef, contentRef, onScroll, resumeFollowing, showLatest } =
-        useFollowLatest(currentChatId, currentChat);
+    const {
+        containerRef,
+        contentRef,
+        onScroll,
+        scrollToTop,
+        scrollToBottom,
+        returnToReading,
+        showReturn,
+    } = useTranscriptPosition(conversations, currentChat, visible && !loading);
+    useLayoutEffect(() => {
+        scrollToTopRef.current = scrollToTop;
+        return () => {
+            if (scrollToTopRef.current === scrollToTop)
+                scrollToTopRef.current = undefined;
+        };
+    }, [scrollToTop, scrollToTopRef]);
     const sendRef = useRef(send);
     sendRef.current = send;
 
@@ -1058,7 +1176,7 @@ function Content({ hideHeader }: { hideHeader?: boolean } = {}) {
         <div className="chaty-root isolate w-full h-full min-h-0 flex-1 flex flex-col overflow-hidden relative bg-background text-foreground [--chaty-composer-top:0.75rem] [--chaty-preset-height:2rem]">
             {!hideHeader && (
                 <header className="relative z-10 shrink-0 flex justify-center items-center py-2 h-12 bg-background">
-                    <div>{runtime.title ?? t("appTitle")}</div>
+                    <Title />
                     <div className="absolute right-2">
                         <Actions />
                     </div>
@@ -1067,6 +1185,7 @@ function Content({ hideHeader }: { hideHeader?: boolean } = {}) {
             <div
                 ref={containerRef}
                 onScroll={onScroll}
+                inert={loading || !ready}
                 className={`w-full flex-1 flex flex-col gap-4 overflow-y-auto overscroll-y-contain scroll-auto [overflow-anchor:none] px-2 pt-2 min-h-0 text-sm ${transcriptSpacing}`}
             >
                 <div
@@ -1079,7 +1198,6 @@ function Content({ hideHeader }: { hideHeader?: boolean } = {}) {
                             saveFile={saveFile}
                             approval={approval}
                             onBranch={handleBranch}
-                            branchDisabled={isPending || !!approval}
                             undo={undo}
                             undoDisabled={isPending}
                             contextEvents={
@@ -1123,22 +1241,34 @@ function Content({ hideHeader }: { hideHeader?: boolean } = {}) {
                         className="absolute inset-x-0 bottom-0 h-12 bg-linear-to-b from-transparent via-background/65 to-background"
                     />
                 )}
-                {showLatest && (
+                {showReturn && (
                     <button
                         type="button"
-                        aria-label={t("flowLatest")}
-                        title={t("flowLatest")}
+                        aria-label={t("flowReadingPosition")}
+                        title={t("flowReadingPosition")}
                         className="pointer-events-auto absolute bottom-3 left-1/2 -translate-x-1/2 grid size-9 place-items-center rounded-full border bg-background shadow"
-                        onClick={resumeFollowing}
+                        onClick={returnToReading}
                     >
                         <i
                             aria-hidden="true"
-                            className="icon-[mdi--arrow-down] size-5"
+                            className="icon-[mdi--arrow-down] size-5 text-foreground"
                         />
                     </button>
                 )}
             </div>
-            <Composer fadeAtPresets={fadeAtPresets} />
+            {loading ? (
+                <output className="p-3 text-sm">{t("chatLoading")}</output>
+            ) : ready && currentChat ? (
+                <>
+                    <Composer fadeAtPresets={fadeAtPresets} />
+                    <button
+                        type="button"
+                        aria-label={t("flowScrollBottom")}
+                        className="h-3 w-full shrink-0 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+                        onClick={scrollToBottom}
+                    />
+                </>
+            ) : null}
         </div>
     );
 }
@@ -1150,6 +1280,7 @@ const Composer = memo(function Composer({
 }) {
     const {
         runtime,
+        conversations,
         input,
         setInput,
         send,
@@ -1158,22 +1289,9 @@ const Composer = memo(function Composer({
         canSend,
     } = useAssistantContext();
     const { t } = useI18n();
-    const isPending = useAssistantChatStore(
-        (state) =>
-            !!state.chats.find(
-                (chat) =>
-                    chat.id === currentChatId &&
-                    chat.scope === (runtime.scope ?? null),
-            )?.pending,
-    );
-    const awaitingResponse = useAssistantChatStore(
-        (state) =>
-            !!state.chats.find(
-                (chat) =>
-                    chat.id === currentChatId &&
-                    chat.scope === (runtime.scope ?? null),
-            )?.awaitingResponse,
-    );
+    const selectedChat = useStore(conversations.activeStore(currentChatId));
+    const isPending = !!selectedChat?.pending;
+    const awaitingResponse = !!selectedChat?.awaitingResponse;
     const sendRef = useRef(send);
     sendRef.current = send;
     const composingRef = useRef(false);
@@ -1199,7 +1317,7 @@ const Composer = memo(function Composer({
         };
     }, []);
     return (
-        <div className="pointer-events-none relative w-full shrink-0 px-2 pt-(--chaty-composer-top) pb-3 flex flex-col gap-2">
+        <div className="pointer-events-none relative w-full shrink-0 px-2 pt-(--chaty-composer-top) flex flex-col gap-2">
             {fadeAtPresets && (
                 <div
                     aria-hidden="true"
@@ -1218,10 +1336,7 @@ const Composer = memo(function Composer({
                                         ...input,
                                         text: presetPrompt.prompt,
                                     };
-                                    setInput((value) => ({
-                                        ...value,
-                                        text: presetPrompt.prompt,
-                                    }));
+                                    setInput(() => nextInput);
                                     sendRef.current(nextInput);
                                 }
                             }}
@@ -1411,6 +1526,7 @@ const MainAssistant = {
     Root,
     Content,
     Actions,
+    Title,
 };
 
 export default MainAssistant;

@@ -229,6 +229,7 @@ export const processImportFile = async (backupFile: File) => {
 export const prepareExportFile = async (
     bookId: string,
     signal?: AbortSignal,
+    users?: ExportedJSON["users"],
 ) => {
     throwIfAborted(signal);
     const [items, meta, zenPosts] = await Promise.all([
@@ -244,6 +245,7 @@ export const prepareExportFile = async (
     throwIfAborted(signal);
     const json = JSON.stringify({
         items: exportedItems,
+        users: users?.length ? users : undefined,
         meta,
         zenPosts,
     } as ExportedJSON);

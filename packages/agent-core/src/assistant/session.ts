@@ -1,14 +1,15 @@
 /// <reference path="../raw.d.ts" />
 
 import { z } from "zod";
+import { createCatalog } from "../playground/catalog";
 import {
     compressionBoundaries,
     contextProjection,
+    createConversationSearch,
     ensureMessageIds,
     estimateContextTokens,
     inputBudget,
     isContextLimitError,
-    ReadConversationTool,
     validContextState,
 } from "./context";
 import { prepareContext } from "./context-manager";
@@ -23,7 +24,7 @@ import {
     waitForRetry,
 } from "./recovery";
 import { referenceTool } from "./references";
-import { cloneHistory, createUserMessage } from "./shared";
+import { cloneHistory, createUserMessage, parseWithSchema } from "./shared";
 import { recordStreamTiming } from "./stream-scheduling";
 import { retainToolImage } from "./tool-images";
 import {
@@ -51,10 +52,69 @@ import type {
     SkillInput,
     SystemMessage,
     Tool,
+    ToolActivity,
     ToolContext,
-    ToolMessage, // 确保导入了 ToolMessage 类型
+    ToolMessage,
+    ToolMode,
     TurnResult,
 } from "./type";
+
+export function codeModeTerminal(value: unknown) {
+    const result = z
+        .object({
+            success: z.literal(true),
+            terminal: z.object({ name: z.string(), value: z.unknown() }),
+        })
+        .safeParse(value);
+    return result.success ? result.data.terminal : undefined;
+}
+
+function executeWithActivity(
+    tools: Map<string, Tool>,
+    call: ProviderToolCall,
+    context: ToolContext,
+) {
+    let next = Promise.withResolvers<void>();
+    let operation: ToolActivity | undefined;
+    let complete = false;
+    const active = new Set<ToolActivity>();
+    const observed = new Map<string, ToolActivity>();
+    const publish = (activity: ToolActivity) => {
+        if (activity === operation) return;
+        operation = activity;
+        next.resolve();
+    };
+    const execution = executeToolCall(tools, call, {
+        ...context,
+        reportToolActivity(activity) {
+            active.add(activity);
+            observed.set(activity.path, activity);
+            publish(activity);
+            return () => {
+                active.delete(activity);
+                if (operation !== activity) return;
+                const remaining = [...active].at(-1);
+                if (remaining) publish(remaining);
+            };
+        },
+    });
+    const finish = () => {
+        complete = true;
+        next.resolve();
+    };
+    void execution.then(finish, finish);
+    return {
+        execution,
+        operations: () => [...observed.values()],
+        async *updates() {
+            while (!complete) {
+                await next.promise;
+                next = Promise.withResolvers<void>();
+                if (!complete && operation) yield operation;
+            }
+        },
+    };
+}
 
 export function createSession({
     history = [],
@@ -69,7 +129,10 @@ export function createSession({
     resolveReferences,
     approveChange,
     authorizeTool,
+    waitForForeground,
     playgroundFiles,
+    toolMode = "direct",
+    directTools = [],
 }: {
     history?: History;
     provider: Provider;
@@ -83,10 +146,15 @@ export function createSession({
     resolveReferences?: ReferenceResolver;
     approveChange?: ApproveChange;
     authorizeTool?: AuthorizeTool;
+    waitForForeground?: ToolContext["waitForForeground"];
     playgroundFiles?: ToolContext["playgroundFiles"];
+    toolMode?: ToolMode;
+    directTools?: readonly string[];
 }): Session {
     const incomingHistory = ensureMessageIds(cloneHistory(history));
-    const baseTools: Tool<any, any>[] = [...tools];
+    const baseTools = tools.map((tool) =>
+        tool.name === "codemode" ? { ...tool } : tool,
+    );
 
     const resolvedSkills: ResolvedSkill[] = (skills ?? []).map((s) => {
         const id = (s as any).id ?? (s as any).name;
@@ -113,57 +181,89 @@ export function createSession({
     const listSkillsTool = createListSkillsTool(resolvedSkills);
     const loadSkillTool = createLoadSkillTool(skillMap);
 
-    const inspectImage = createTool({
-        name: "inspectImage",
-        describe:
-            "Read a previous image attachment by its original attachment number using the current vision model.",
-        exposure: { native: true, code: false },
-        argSchema: z.object({
-            index: z.number().int().positive(),
-            question: z.string().min(1).max(2000),
-        }),
-        returnSchema: z.string(),
-        async handler({ index, question }, { history, signal }) {
-            const asset = history.flatMap((entry) =>
-                entry.role === "user" ? (entry.assets ?? []) : [],
-            )[index - 1];
-            if (!asset?.type.startsWith("image/"))
-                throw new Error("Image attachment not found");
-            signal?.throwIfAborted();
-            const request = provider.request({
-                configId,
-                tools: [],
-                history: [
-                    {
-                        role: "user",
-                        raw: question,
-                        assets: [asset],
-                        assetStartIndex: index,
-                    },
-                ],
-            });
-            const abort = () => request.abort();
-            signal?.addEventListener("abort", abort, { once: true });
-            try {
-                let answer = "";
-                for await (const chunk of await request) {
-                    signal?.throwIfAborted();
-                    if (chunk.answer) answer = chunk.answer;
-                }
-                if (!answer)
-                    throw new Error("Image inspection returned no answer");
-                return answer;
-            } finally {
-                signal?.removeEventListener("abort", abort);
+    async function inspectAsset(
+        asset: File,
+        question: string,
+        signal?: AbortSignal,
+    ) {
+        signal?.throwIfAborted();
+        const request = provider.request({
+            configId,
+            tools: [],
+            history: [
+                {
+                    role: "user",
+                    raw: question,
+                    assets: [asset],
+                    assetStartIndex: 1,
+                },
+            ],
+        });
+        const abort = () => request.abort();
+        signal?.addEventListener("abort", abort, { once: true });
+        try {
+            let answer = "";
+            for await (const chunk of await request) {
+                signal?.throwIfAborted();
+                if (chunk.answer) answer = chunk.answer;
             }
-        },
-    });
+            if (!answer) throw new Error("Image inspection returned no answer");
+            return answer;
+        } finally {
+            signal?.removeEventListener("abort", abort);
+        }
+    }
+    const readBillImage = baseTools.find(
+        (tool) => tool.name === "readBillAttachment" && tool.exposure?.code,
+    );
+    const inspectBillImage =
+        readBillImage &&
+        createTool({
+            name: "inspectBillImage",
+            codePath: "attachments.inspectBillImage",
+            exposure: { native: false, code: true },
+            describe:
+                "Inspect a bill's image attachment with the vision model, using bill and attachment IDs from the ledger.",
+            argSchema: z.object({
+                billId: z.string(),
+                attachmentId: z.string(),
+                question: z.string().min(1).max(2000),
+            }),
+            returnSchema: z.string(),
+            async handler({ billId, attachmentId, question }, context) {
+                const params = parseWithSchema(readBillImage.argSchema, {
+                    billId,
+                    attachmentId,
+                });
+                const image = z
+                    .object({
+                        mimeType: z.enum([
+                            "image/png",
+                            "image/jpeg",
+                            "image/gif",
+                            "image/webp",
+                        ]),
+                        data: z.string(),
+                    })
+                    .parse(await readBillImage.handler(params, context));
+                const bytes = Uint8Array.from(atob(image.data), (character) =>
+                    character.charCodeAt(0),
+                );
+                return inspectAsset(
+                    new File([bytes], "bill-image", { type: image.mimeType }),
+                    question,
+                    context.signal,
+                );
+            },
+        });
     const runtimeTools: Tool<any, any>[] = [
         ...baseTools,
         listSkillsTool,
         loadSkillTool,
-        ReadConversationTool,
-        inspectImage,
+        ...(baseTools.some((tool) => tool.name === "codemode")
+            ? [createConversationSearch(inspectAsset)]
+            : []),
+        ...(inspectBillImage ? [inspectBillImage] : []),
         ...(resolveReferences ? [referenceTool(resolveReferences)] : []),
     ];
     const toolMap = new Map<string, Tool<any, any>>(
@@ -197,17 +297,40 @@ export function createSession({
         ...incomingHistory.filter((m) => m.role !== "system"),
     ];
 
-    const nativeTools = runtimeTools.filter((tool) => tool.exposure?.native);
+    const kept = new Set(directTools);
+    const nativeTools = runtimeTools.filter(
+        (tool) =>
+            tool.exposure?.native &&
+            (toolMode === "direct" ||
+                tool.name === "codemode" ||
+                kept.has(tool.name)),
+    );
+    const codeTool = nativeTools.find((tool) => tool.name === "codemode");
+    if (codeTool) {
+        codeTool.describe = createCatalog(
+            runtimeTools,
+            Boolean(codeTool.codeBatchWrites),
+            Boolean(playgroundFiles),
+            Boolean(authorizeTool),
+        ).introduction();
+    }
+    const nativeToolMap = new Map(nativeTools.map((tool) => [tool.name, tool]));
 
-    const next = (({ message, assets, references, resources }: NextInput) => {
+    const next = ((input: NextInput) => {
+        const { resources } = input;
+        const userMessage =
+            "userMessage" in input
+                ? input.userMessage
+                : {
+                      ...createUserMessage(input.message, input.assets),
+                      references: input.references,
+                  };
         const controller = new AbortController();
         let pending: ReturnType<Provider["request"]> | undefined;
         let receivedChunk: ProviderRequestChunk | undefined;
         const working: History = [
             ...persistedHistory,
-            ...ensureMessageIds([
-                { ...createUserMessage(message, assets), references },
-            ]),
+            ...ensureMessageIds([userMessage]),
         ];
         let checkpoint = validContextState(working, contextState);
         let metrics: ContextMetrics | undefined;
@@ -221,9 +344,11 @@ export function createSession({
             authorizeTool:
                 authorizeTool &&
                 ((proposal, signal) => authorizeTool(proposal, signal, call)),
+            waitForForeground,
             tools: runtimeTools,
             signal: controller.signal,
             surface: "native",
+            toolMode,
             resources,
             playgroundFiles,
         });
@@ -557,20 +682,51 @@ export function createSession({
                             },
                         };
                         const started = Date.now();
-                        const result: ToolMessage = ended
-                            ? {
-                                  role: "tool",
-                                  raw: "Turn already ended",
-                                  formatted: {
-                                      name: call.name,
-                                      params: call.params,
-                                      errors: {
-                                          message:
-                                              "Turn already ended; call was not executed",
-                                      },
-                                  },
-                              }
-                            : await executeToolCall(toolMap, call, ctx(call));
+                        const context = ctx(call);
+                        let result: ToolMessage;
+                        if (ended) {
+                            result = {
+                                role: "tool",
+                                raw: "Turn already ended",
+                                formatted: {
+                                    name: call.name,
+                                    params: call.params,
+                                    errors: {
+                                        message:
+                                            "Turn already ended; call was not executed",
+                                    },
+                                },
+                            };
+                        } else if (call.name === "codemode") {
+                            const tracked = executeWithActivity(
+                                nativeToolMap,
+                                call,
+                                context,
+                            );
+                            for await (const operation of tracked.updates()) {
+                                yield {
+                                    history: [...working],
+                                    status: "running",
+                                    activeTool: operation.name,
+                                    activity: {
+                                        phase: "executing",
+                                        callId: call.id,
+                                        name: call.name,
+                                        operation,
+                                        operations: tracked.operations(),
+                                        messageId: finalMessage.id,
+                                    },
+                                };
+                            }
+                            result = await tracked.execution;
+                            result.formatted.operations = tracked.operations();
+                        } else {
+                            result = await executeToolCall(
+                                nativeToolMap,
+                                call,
+                                context,
+                            );
+                        }
                         retainToolImage(result);
                         result.id = createAgentId();
                         result.formatted.id = call.id;
@@ -585,7 +741,11 @@ export function createSession({
                         controller.signal.throwIfAborted();
                         if (
                             !result.formatted.errors &&
-                            toolMap.get(call.name)?.endsTurn
+                            (toolMap.get(call.name)?.endsTurn ||
+                                (call.name === "codemode" &&
+                                    codeModeTerminal(
+                                        result.formatted.returns,
+                                    ) !== undefined))
                         )
                             ended = true;
                         yield { history: [...working], status: "running" };

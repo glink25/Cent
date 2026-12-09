@@ -227,6 +227,17 @@ export function createHostTool(
             ? { native: true, code: false }
             : (tool.exposure ?? { native: true, code: false }),
         effect: tool.effect ?? "write",
+        inputJsonSchema: tool.argJsonSchema,
+        outputJsonSchema: tool.returnJsonSchema,
+        codeWithoutBatch: tool.codeWithoutBatch,
+        codeApproval: requiresAuthorization(tool)
+            ? "authorization"
+            : tool.requiresForeground
+              ? "foreground"
+              : undefined,
+        ...(tool.name === "nativeFetch"
+            ? { codePath: "network.fetch", codeWithoutBatch: true }
+            : {}),
         endsTurn: tool.endsTurn,
         name: tool.name,
         label: tool.label,
@@ -236,9 +247,16 @@ export function createHostTool(
             contract?.returnSchema ??
             z.unknown().describe(JSON.stringify(tool.returnJsonSchema)),
         handler: async (params, ctx) => {
+            if (tool.requiresForeground)
+                await ctx.waitForForeground?.(ctx.signal);
+            ctx.signal?.throwIfAborted();
             if (requiresAuthorization(tool)) {
                 const control = host.toolAuthorization;
-                if (!control || !ctx.authorizeTool || ctx.surface === "code")
+                if (
+                    !control ||
+                    !ctx.authorizeTool ||
+                    (ctx.surface === "code" && ctx.toolMode !== "code")
+                )
                     throw new Error("Tool authorization is unavailable");
                 ctx.signal?.throwIfAborted();
                 const value = await control(
@@ -368,6 +386,8 @@ export function adaptHostRuntime(
 
     return {
         scope: init.scope,
+        toolMode: init.toolMode,
+        directTools: init.directTools,
         copyText: host.copyText?.bind(host) ?? fallback.copyText,
         saveFile: host.saveFile?.bind(host) ?? fallback.saveFile,
         resolveReferences: host.resolveReferences,
@@ -390,9 +410,11 @@ export function adaptHostRuntime(
         }),
         tools: [
             ...fallback.tools.map((tool) => {
-                if (!host.endBatch || tool.name !== "playground") return tool;
+                if (!host.endBatch || tool.name !== "codemode") return tool;
                 return {
                     ...tool,
+                    codeBatchWrites:
+                        Boolean(finishBatch) || tool.codeBatchWrites,
                     returnSchema: finishBatch ? z.unknown() : tool.returnSchema,
                     handler: async (params: unknown, context: ToolContext) => {
                         const batchId = createRequestId();

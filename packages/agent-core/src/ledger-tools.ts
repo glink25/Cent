@@ -118,6 +118,7 @@ export const ledgerToolContracts = {
         argSchema: z.object({
             kind: z.enum(["budgets", "scheduleds", "savedFilters", "widgets"]),
             id: z.string().optional(),
+            offset: z.number().int().nonnegative().default(0),
             limit: z.number().int().min(1).max(1000).default(100),
             cursor: z.string().optional(),
         }),
@@ -130,7 +131,7 @@ export const ledgerToolContracts = {
     readBillAttachment: {
         name: "readBillAttachment",
         label: "读取账单附件",
-        exposure: { native: true, code: false },
+        exposure,
         describe:
             "Read one image attachment by bill ID and attachment ID from query.",
         argSchema: z.object({

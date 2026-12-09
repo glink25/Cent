@@ -5,8 +5,7 @@ import { create } from "zustand";
 import type { UserInfo } from "@/api/endpoints/type";
 import { loadStorageAPI } from "@/api/storage/dynamic";
 import { showBookGuide } from "@/components/book/util";
-import modal from "@/components/modal";
-import type { Action, Full, OutputType, Update } from "@/database/stash";
+import type { Action, Full, OutputType } from "@/database/stash";
 import type { Bill, GlobalMeta, PersonalMeta } from "@/ledger/type";
 import { t } from "@/locale";
 import { useBookStore } from "./book";
@@ -51,11 +50,6 @@ type LedgerStoreActions = {
     updateBills: (
         entires: { id: Bill["id"]; entry: Omit<Bill, "id" | "creatorId"> }[],
     ) => Promise<void>;
-    batchImportFromBills: (
-        entries: Omit<Bill, "id" | "creatorId">[],
-        overlap?: boolean,
-    ) => Promise<void>;
-
     refreshBillList: () => Promise<Full<Bill>[]>;
     initCurrentBook: () => Promise<void>;
 
@@ -71,7 +65,26 @@ type LedgerStore = LedgerStoreState & LedgerStoreActions;
 
 const MIN_SIZE = 200;
 
-export const useLedgerStore = create<LedgerStore>()((set, get) => {
+const metadataWrites = new Map<string, Promise<unknown>>();
+
+export function serializeLedgerMetadata<T>(
+    bookId: string,
+    write: () => Promise<T>,
+) {
+    const pending = (metadataWrites.get(bookId) ?? Promise.resolve()).then(
+        write,
+        write,
+    );
+    const complete = () => {
+        if (metadataWrites.get(bookId) === pending)
+            metadataWrites.delete(bookId);
+    };
+    metadataWrites.set(bookId, pending);
+    void pending.then(complete, complete);
+    return pending;
+}
+
+export const useLedgerStore = create<LedgerStore>()((set) => {
     const getCurrentFullRepoName = () => {
         const id = useBookStore.getState().currentBookId;
         if (id === undefined) {
@@ -88,7 +101,6 @@ export const useLedgerStore = create<LedgerStore>()((set, get) => {
         fullRequest: undefined as Promise<Full<Bill>[]> | undefined,
     });
     let billLoad = newBillLoad();
-    let personalMetaWrite = Promise.resolve();
 
     const updateBillList = async (limit?: number, changed = false) => {
         const repo = getCurrentFullRepoName();
@@ -345,22 +357,21 @@ export const useLedgerStore = create<LedgerStore>()((set, get) => {
             return updateBills([{ id, entry }]);
         },
         updateGlobalMeta: async (v) => {
-            const { StorageAPI } = await loadStorageAPI();
             const repo = getCurrentFullRepoName();
-            const prevMeta = await StorageAPI.getMeta(repo);
-            const newMeta =
-                typeof v === "function" ? v(prevMeta) : merge(prevMeta, v);
-            await StorageAPI.batch(repo, [
-                {
-                    type: "meta",
-                    metaValue: newMeta,
-                },
-            ]);
+            return serializeLedgerMetadata(repo, async () => {
+                const { StorageAPI } = await loadStorageAPI();
+                const prevMeta = await StorageAPI.getMeta(repo);
+                const newMeta =
+                    typeof v === "function" ? v(prevMeta) : merge(prevMeta, v);
+                await StorageAPI.batch(repo, [
+                    { type: "meta", metaValue: newMeta },
+                ]);
+            });
         },
         updatePersonalMeta: async (v) => {
             const repo = getCurrentFullRepoName();
             const uid = useUserStore.getState().id;
-            const write = personalMetaWrite.then(async () => {
+            return serializeLedgerMetadata(repo, async () => {
                 const { StorageAPI } = await loadStorageAPI();
                 if (
                     useBookStore.getState().currentBookId !== repo ||
@@ -390,67 +401,6 @@ export const useLedgerStore = create<LedgerStore>()((set, get) => {
                     },
                 ]);
             });
-            personalMetaWrite = write.catch(() => {});
-            return write;
-        },
-
-        batchImportFromBills: async (
-            data: Omit<Bill, "id" | "creatorId">[],
-            overlap = false,
-        ) => {
-            const { StorageAPI } = await loadStorageAPI();
-            if (data.length === 0) {
-                throw new Error("没有可导入的项目");
-            }
-            // check if repeated
-            const allItems = await updateBillList();
-
-            const { repeated, valid } = data.reduce(
-                (p, c) => {
-                    if (allItems.some((b) => b.time === c.time)) {
-                        p.repeated.push(c);
-                    } else {
-                        p.valid.push(c);
-                    }
-                    return p;
-                },
-                {
-                    repeated: [] as typeof data,
-                    valid: [] as typeof data,
-                },
-            );
-            if (repeated.length > 0) {
-                await modal
-                    .prompt({
-                        title: `包含${repeated.length}条重复项目，是否去除后继续导入？`,
-                    })
-                    .catch(() => {
-                        return Promise.reject(new Error("导入取消"));
-                    });
-            }
-            const repo = getCurrentFullRepoName();
-            const creatorId = useUserStore.getState().id;
-            const actions = valid.map((v) => {
-                return {
-                    type: "update",
-                    value: { ...v, creatorId, id: v4() },
-                } as Update<Bill>;
-            });
-            StorageAPI.batch(repo, actions);
-            // if (overlap) {
-            // 	const current = get().bills.filter((v) => v.creatorId === creatorId);
-            // 	actions.push(
-            // 		...current.map(
-            // 			(v) =>
-            // 				({
-            // 					type: "remove",
-            // 					store: repo,
-            // 					params: v.id,
-            // 					collection: `${creatorId}`,
-            // 				}) as BaseItemAction<Bill>,
-            // 		),
-            // 	);
-            // }
         },
     };
 });

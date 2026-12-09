@@ -20,7 +20,7 @@ import { AGENT_BRIDGE_VERSION } from "./types";
 /**
  * Native bridge adapter。
  *
- * 把 Android `addJavascriptInterface` 与 iOS `messageHandlers` 两种 native
+ * 把 Android WebMessageListener 与 iOS `messageHandlers` 两种 native
  * 注入方式收敛成标准 `HostBridge`，让聊天核心 / assistant core / tool 执行逻辑
  * 完全不感知平台差异。新增 native 后端时只需要新增一个 `getXxxNativeHost`。
  */
@@ -56,7 +56,27 @@ function nativePromise<T>(
 ): Promise<T> {
     const store = ensureNativeCallbackStore();
     return new Promise<T>((resolve, reject) => {
+        const parts: string[] = [];
+        const decoder = new TextDecoder();
         store[id] = {
+            appendChunk: (base64) => {
+                try {
+                    const bytes = Uint8Array.from(atob(base64), (character) =>
+                        character.charCodeAt(0),
+                    );
+                    parts.push(decoder.decode(bytes, { stream: true }));
+                } catch (error) {
+                    store[id]?.reject?.(error);
+                }
+            },
+            resolveChunks: () => {
+                try {
+                    parts.push(decoder.decode());
+                    store[id]?.resolve?.(JSON.parse(parts.join("")));
+                } catch (error) {
+                    store[id]?.reject?.(error);
+                }
+            },
             resolve: (value) => {
                 delete store[id];
                 resolve(value as T);

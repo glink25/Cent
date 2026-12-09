@@ -4,6 +4,7 @@ import type { FileEntry } from "@/database/assets";
 import { shortId } from "@/database/id";
 import { registerProxy } from "@/utils/fetch-proxy";
 import type { AssetKey, FileLike, StoreStructure, Syncer } from ".";
+import { serializeStoreFile } from "./file-format";
 
 export type TidalFileClient = Pick<
     WebDAVClient,
@@ -249,10 +250,7 @@ export const createWebDAVSyncer = (
                     const arr = await (f.content as Blob).arrayBuffer();
                     await client.putFileContents(fullPath, arr);
                 } else {
-                    const contentStr =
-                        typeof f.content === "string"
-                            ? f.content
-                            : JSON.stringify(f.content, null, 2);
+                    const contentStr = serializeStoreFile(f.content);
                     await client.putFileContents(fullPath, contentStr);
                 }
             }

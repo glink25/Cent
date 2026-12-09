@@ -8,7 +8,13 @@ import type {
 } from "../../assistant";
 import { useI18n } from "./i18n";
 import { MessageBubble } from "./message";
-import { thoughtTail, toolLabel, type turnPreview } from "./turn-model";
+import {
+    operationLabels,
+    thoughtTail,
+    toolLabel,
+    toolResultLabel,
+    type turnPreview,
+} from "./turn-model";
 
 export function Thought({ text }: { text: string }) {
     const { t } = useI18n();
@@ -35,13 +41,15 @@ export function ToolGroup({
 }) {
     const { t } = useI18n();
     const latest = messages.at(-1)!;
-    const label = toolLabel(latest.formatted.name, tools);
+    const label = toolResultLabel(latest, tools);
     return (
         <details className="group/toolgroup min-w-0 text-muted-foreground text-sm">
             <summary className="flex min-w-0 cursor-pointer list-none items-center gap-2 hover:text-foreground [&::-webkit-details-marker]:hidden">
                 <i className="icon-[mdi--console] size-4 shrink-0" />
                 <span className="truncate">
-                    {t("flowDone")} {label}
+                    {label
+                        ? `${t("flowDone")} ${label}`
+                        : t("flowCompletedCode")}
                 </span>
                 <span className="shrink-0 tabular-nums text-xs">
                     {messages.length}
@@ -82,7 +90,16 @@ export function Peek({
     );
     const thought =
         message?.role === "assistant" ? (message.formatted.thought ?? "") : "";
-    const action = activity?.name ? toolLabel(activity.name, tools) : undefined;
+    const operations =
+        activity?.operations ??
+        (activity?.operation ? [activity.operation] : []);
+    const action = operations.length
+        ? operationLabels(operations, tools)
+        : activity?.name === "codemode"
+          ? undefined
+          : activity?.name
+            ? toolLabel(activity.name, tools)
+            : undefined;
     const phase = approval
         ? "approval"
         : fallback
@@ -93,7 +110,9 @@ export function Peek({
         : fallback ||
           (action
               ? `${t(phase === "preparing" ? "flowPreparing" : "flowExecuting")} ${action}`
-              : thoughtTail(thought) || t("flowThinking"));
+              : activity?.name === "codemode"
+                ? t("flowRunningCode")
+                : thoughtTail(thought) || t("flowThinking"));
     useEffect(() => {
         const update = () => {
             lastUpdate.current = Date.now();
@@ -169,11 +188,16 @@ export function PreviewStatus({
     const { t } = useI18n();
     const status = preview?.status ? t(preview.status) : "";
     const thinking = preview?.status === "flowThinking";
-    const shimmering = thinking || preview?.status === "flowRunningTool";
+    const shimmering =
+        thinking ||
+        preview?.status === "flowRunningTool" ||
+        preview?.status === "flowRunningCode";
     const tool = preview?.tool;
     const detail = preview?.completed
         ? `${t("flowDone")} ${preview.completed}`
-        : tool;
+        : preview?.completedCode
+          ? t("flowCompletedCode")
+          : tool;
 
     return (
         <div
@@ -184,7 +208,7 @@ export function PreviewStatus({
             }
         >
             <output className="sr-only">
-                {tool ? `${status} ${tool}` : status}
+                {detail ? `${status} ${detail}` : status}
             </output>
             {status && (
                 <>
@@ -270,7 +294,7 @@ export function PreviewAnswer({
 
     const transition = collapsed && fade?.id === answer?.id ? fade : undefined;
     return answer ? (
-        <div className="relative">
+        <div className="relative" data-view-part="reply">
             {transition?.outgoing && (
                 <div
                     key={transition.revision}

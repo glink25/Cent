@@ -1,0 +1,39 @@
+{
+	"name": "@glink25/cent-cli",
+	"version": "0.1.0",
+	"description": "Read and write local Cent ledger files",
+	"license": "CC-BY-NC-SA-4.0",
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/glink25/oncent-next.git",
+		"directory": "packages/cent-cli"
+	},
+	"type": "module",
+	"bin": {
+		"cent-cli": "./dist/cent-cli.mjs"
+	},
+	"files": [
+		"dist/cent-cli.mjs",
+		"dist/LICENSE",
+		"skills/cent"
+	],
+	"engines": {
+		"node": ">=22"
+	},
+	"publishConfig": {
+		"access": "public"
+	},
+	"scripts": {
+		"build": "node build.mjs",
+		"test": "pnpm run build && node --test test/*.test.mjs",
+		"prepack": "node build.mjs",
+		"lint": "tsc --project tsconfig.json && biome check --diagnostic-level error"
+	},
+	"devDependencies": {
+		"@glink25/agent-core": "workspace:*",
+		"esbuild": "^0.27.2",
+		"zod": "^4.4.3",
+		"@types/node": "^24.3.1",
+		"typescript": "~5.8.3"
+	}
+}

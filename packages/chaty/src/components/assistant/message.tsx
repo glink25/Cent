@@ -18,7 +18,7 @@ import type { Message, Tool } from "@glink25/agent-core";
 import { useCopyText } from "./clipboard";
 import { FileDownloadContext } from "./file-download";
 import { useI18n } from "./i18n";
-import { toolLabel } from "./turn-model";
+import { toolError, toolResultLabel } from "./turn-model";
 
 const markdownCache = new Map<string, string>();
 let cachedCharacters = 0;
@@ -159,37 +159,38 @@ const actionClass =
 export function ReplyActions({
     message,
     onBranch,
-    branchDisabled,
+    showCopy,
 }: {
     message: Extract<Message, { role: "assistant" }>;
     onBranch?: (message: Message) => void;
-    branchDisabled?: boolean;
+    showCopy: boolean;
 }) {
     const { t } = useI18n();
     const copy = useCopyText();
     return (
         <div className="flex items-center gap-1 text-muted-foreground">
-            <button
-                type="button"
-                aria-label={t("flowCopyAnswer")}
-                title={t("flowCopyAnswer")}
-                className={actionClass}
-                onClick={() =>
-                    void copy(message.formatted.answer ?? message.raw)
-                }
-            >
-                <i
-                    aria-hidden="true"
-                    className="icon-[mdi--content-copy] size-4"
-                />
-            </button>
+            {showCopy && (
+                <button
+                    type="button"
+                    aria-label={t("flowCopyAnswer")}
+                    title={t("flowCopyAnswer")}
+                    className={actionClass}
+                    onClick={() =>
+                        void copy(message.formatted.answer ?? message.raw)
+                    }
+                >
+                    <i
+                        aria-hidden="true"
+                        className="icon-[mdi--content-copy] size-4"
+                    />
+                </button>
+            )}
             {onBranch && (
                 <button
                     type="button"
                     aria-label={t("flowBranch")}
                     title={t("flowBranch")}
                     className={actionClass}
-                    disabled={branchDisabled}
                     onClick={() => onBranch(message)}
                 >
                     <i
@@ -368,17 +369,23 @@ export const MessageBubble = memo(function MessageBubble({
 
         case "tool": {
             const { name } = message.formatted;
-            const label = toolLabel(name, tools);
+            const label = toolResultLabel(message, tools);
+            const failed = toolError(message) !== undefined;
             return (
                 <Collapsible.Root className="min-w-0 text-sm text-muted-foreground">
                     <div className="flex items-center justify-between w-full gap-1">
                         <Collapsible.Trigger className="group/call flex items-center gap-2 flex-1 cursor-pointer hover:text-foreground py-1 rounded min-w-0">
                             <i className="icon-[mdi--console] size-4 shrink-0"></i>
                             <span className="font-medium truncate">
-                                {message.formatted.errors !== undefined
-                                    ? t("error")
-                                    : t("flowDone")}{" "}
-                                {label}
+                                {label
+                                    ? failed
+                                        ? label
+                                        : `${t("flowDone")} ${label}`
+                                    : t(
+                                          failed
+                                              ? "flowRunningCode"
+                                              : "flowCompletedCode",
+                                      )}
                             </span>
                             {message.formatted.runningTime !== undefined && (
                                 <span className="opacity-60 text-[10px] shrink-0">
@@ -417,24 +424,12 @@ export const MessageBubble = memo(function MessageBubble({
                                       )}
                             </pre>
                         </div>
-                        {message.formatted.returns !== undefined && (
+                        {!failed && message.formatted.returns !== undefined && (
                             <div>
                                 <strong>{t("returns")}:</strong>
                                 <pre className="mt-1 whitespace-pre-wrap break-all text-xs">
                                     {JSON.stringify(
                                         message.formatted.returns,
-                                        null,
-                                        2,
-                                    )}
-                                </pre>
-                            </div>
-                        )}
-                        {message.formatted.errors !== undefined && (
-                            <div className="text-destructive">
-                                <strong>{t("error")}:</strong>
-                                <pre className="mt-1 whitespace-pre-wrap break-all text-xs">
-                                    {JSON.stringify(
-                                        message.formatted.errors,
                                         null,
                                         2,
                                     )}

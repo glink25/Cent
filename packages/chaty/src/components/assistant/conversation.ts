@@ -7,22 +7,32 @@ export function branchConversation(
     reply: Message,
     id: string,
 ): Chat | undefined {
-    if (source.pending || reply.role !== "assistant") return;
-    const index = source.history.indexOf(reply);
+    if (reply.role !== "assistant" || reply.formatted.tools?.length) return;
+    const index = source.history.findIndex(
+        (message) =>
+            message === reply ||
+            (reply.id &&
+                message.role === "assistant" &&
+                message.id === reply.id),
+    );
     if (index < 0) return;
-    const history = source.history.slice(0, index + 1);
+    const history = [...source.history.slice(0, index), reply];
     const ids = new Set(history.map((message) => message.id));
-    const files = reply.id ? source.fileCheckpoints?.[reply.id] : undefined;
-    const fileCheckpoints =
-        source.fileCheckpoints &&
-        Object.fromEntries(
-            Object.entries(source.fileCheckpoints).filter(([id]) =>
-                ids.has(id),
-            ),
-        );
+    const files = reply.id
+        ? (source.fileCheckpoints?.[reply.id] ??
+          (source.pending && index === source.history.length - 1
+              ? source.files
+              : undefined))
+        : undefined;
+    const fileCheckpoints = Object.fromEntries(
+        Object.entries(source.fileCheckpoints ?? {}).filter(([id]) =>
+            ids.has(id),
+        ),
+    );
+    if (reply.id && files) fileCheckpoints[reply.id] = files;
     return {
         ...(files && { files }),
-        ...(fileCheckpoints && { fileCheckpoints }),
+        ...(Object.keys(fileCheckpoints).length > 0 && { fileCheckpoints }),
         id,
         scope: source.scope,
         history,
