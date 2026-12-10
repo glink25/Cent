@@ -28,6 +28,14 @@ const commands = new Map<string, string>([
 
 const usage = `Usage: cent-cli <command> [options]
 
+A ledger is a directory containing meta.json, optional ledger-*.json bill
+chunks and assets/. --dir points to ONE ledger, not its parent folder.
+For cent-test/{cent-journal-a,dairy,other}, Cent folder sync selects cent-test;
+CLI selects --dir ./cent-test/dairy (or ./cent-test/cent-journal-a).
+In Cent: select Folder sync, choose the parent directory, then add an existing
+ledger from the discovered list. Use Cent's New ledger action to create one.
+The CLI does not create ledgers. No cent/ wrapper or storage ID file is needed.
+
 Data commands: --dir <ledger-directory> [--input <file|->]
   ${[...commands.keys()].join("\n  ")}
 

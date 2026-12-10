@@ -446,3 +446,19 @@ test("installs one skill into each selected user directory", async (t) => {
     assert.equal(install(customTarget, ["--force"]).status, "updated");
     assert.equal(await readFile(custom.path, "utf8"), source);
 });
+
+test("explains parent folders and accepts empty named ledgers", async (t) => {
+    const parent = await mkdtemp(join(tmpdir(), "cent-test-"));
+    t.after(() => rm(parent, { recursive: true, force: true }));
+    const ledger = join(parent, "dairy");
+    await mkdir(ledger);
+    await writeFile(join(ledger, "meta.json"), "{}");
+    assert.equal(call(ledger, "ledger query-bills", {}).matchedCount, 0);
+    call(parent, "list", undefined, {
+        fail: /--dir must point to one ledger, not its parent folder/,
+    });
+    call(join(parent, "missing"), "list", undefined, {
+        fail: /Ledger directory does not exist/,
+    });
+    assert.match(call(undefined, "--help"), /cent-test\/dairy/);
+});

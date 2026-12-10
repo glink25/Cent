@@ -5,6 +5,21 @@ description: Query and update a local Cent ledger with cent-cli. Use for Cent bi
 
 Use `npx -y @glink25/cent-cli` with the path to one existing ledger directory containing `meta.json` and any `ledger-*.json` chunks. Use the CLI to read and write those files. Ask which ledger the user means if more than one matches. A browser-only offline ledger needs to be moved to a file-backed Cent ledger first.
 
+
+A file-backed Cent ledger is one directory containing an object-valued
+`meta.json`, optional `ledger-*.json` bill chunks, and optional `assets/`
+attachments. An empty ledger may have only `meta.json`.
+
+For `cent-test/{cent-journal-a,dairy,other}`, if the first two contain valid
+`meta.json` files, Cent discovers two ledgers. In Cent, choose **Folder** sync,
+select the parent `cent-test`, then use the ledger list's add-existing action
+to select a discovered ledger. Use Cent's new-ledger action to create a ledger.
+The CLI does not create or register ledgers in the app: pass one child directory,
+for example `--dir ./cent-test/dairy` or `--dir ./cent-test/cent-journal-a`.
+Directory names do not need a `cent-journal-` prefix. No extra `cent/` wrapper
+or `cent-storage-id` marker is required. For an old folder-mode layout, reselect
+the old `cent` subdirectory in Cent; do not move or rewrite the ledger files.
+
 ## Read the ledger
 
 - Use `ledger get-metadata --dir <ledger>` to resolve category, tag, currency and member IDs. Use `--viewer-id <name>` for a text ID or `--viewer-id-number <id>` for a numeric Cent ID. Folder mode normally uses the text ID `me`. A Git username is different from a numeric Cent user ID.

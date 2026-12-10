@@ -23,6 +23,7 @@ type WebDAVConfig = {
     repoPrefix?: string;
     entryName?: string;
     baseDir?: string;
+    discoverByMetadata?: boolean;
 };
 
 const createClient = async (
@@ -145,6 +146,9 @@ export const createWebDAVSyncer = (
         ...cfg,
     };
 
+    const storeDirectory = (name: string) =>
+        config.baseDir ? `${config.baseDir}/${name}` : name;
+
     let clientInstance: WebDAVClient | undefined;
     const getClient = async () => {
         if (directoryClient) return directoryClient;
@@ -166,7 +170,7 @@ export const createWebDAVSyncer = (
         signal?: AbortSignal,
     ) => {
         const client = await getClient();
-        const storePath = `${config.baseDir}/${storeFullName}`;
+        const storePath = storeDirectory(storeFullName);
         try {
             const files = (await client.getDirectoryContents(storePath, {
                 deep: true,
@@ -196,7 +200,7 @@ export const createWebDAVSyncer = (
         signal?: AbortSignal,
     ) => {
         const client = await getClient();
-        const storePath = `${config.baseDir}/${storeFullName}`;
+        const storePath = storeDirectory(storeFullName);
         // 存储结果的数组
         const results = [];
 
@@ -227,7 +231,7 @@ export const createWebDAVSyncer = (
         signal?: AbortSignal,
     ) => {
         const client = await getClient();
-        const storePath = `${config.baseDir}/${storeFullName}`;
+        const storePath = storeDirectory(storeFullName);
 
         // ensure store dir exists
         await client.createDirectory(storePath, { recursive: true });
@@ -268,23 +272,29 @@ export const createWebDAVSyncer = (
             ? file.name.replace(/[\\/]/g, "_")
             : file.name;
         const assetPath = `assets/${shortId()}-${filename}`;
-        return `${config.baseDir}/${storeFullName}/${assetPath}`;
+        return `${storeDirectory(storeFullName)}/${assetPath}`;
     };
 
     const assetEntryToPath = (a: FileEntry<string>, storePath: string) => {
-        return a.formattedValue
-            .replace(`${config.baseDir}/${storePath}/`.replace(/^\//, ""), "")
+        return folderAssetKey(a.formattedValue, storePath)
+            .replace(`${storeDirectory(storePath)}/`.replace(/^\//, ""), "")
             .replace(/^\//, "");
     };
 
+    const folderAssetKey = (key: string, store: string) =>
+        config.discoverByMetadata &&
+        key.replace(/^\//, "").startsWith(`cent/${store}/assets/`)
+            ? key.replace(/^\//, "").slice("cent/".length)
+            : key;
+
     const getAsset = async (fileKey: AssetKey, storeFullName: string) => {
         // 从 URL 中提取路径
-        const path = fileKey;
+        const path = folderAssetKey(fileKey, storeFullName);
         if (
             directoryClient &&
             !path
                 .replace(/^\//, "")
-                .startsWith(`${config.baseDir}/${storeFullName}/assets/`)
+                .startsWith(`${storeDirectory(storeFullName)}/assets/`)
         ) {
             throw new Error("Invalid folder attachment path");
         }
@@ -308,7 +318,7 @@ export const createWebDAVSyncer = (
         if (directoryClient && (await fetchAllStore()).includes(storeName)) {
             return { id: storeName, name: storeName };
         }
-        const storePath = `${config.baseDir}/${storeName}`;
+        const storePath = storeDirectory(storeName);
         await client.createDirectory(storePath, { recursive: true });
         await client.putFileContents(
             `${storePath}/meta.json`,
@@ -337,15 +347,40 @@ export const createWebDAVSyncer = (
         const client = await getClient();
         try {
             const contents = (await client.getDirectoryContents(
-                config.baseDir!,
+                config.baseDir || "/",
             )) as FileStat[];
-            return contents
-                .filter(
-                    (c) =>
-                        c.type === "directory" &&
-                        c.basename?.startsWith(config.repoPrefix!),
-                )
-                .map((c) => c.basename);
+            const candidates = contents.filter(
+                (c) =>
+                    c.type === "directory" &&
+                    (config.discoverByMetadata ||
+                        c.basename?.startsWith(config.repoPrefix)),
+            );
+            if (!config.discoverByMetadata)
+                return candidates.map((c) => c.basename);
+            const books: string[] = [];
+            for (const candidate of candidates) {
+                try {
+                    const raw = await client.getFileContents(
+                        `${storeDirectory(candidate.basename)}/meta.json`,
+                        { format: "text" },
+                    );
+                    const meta = JSON.parse(raw as string);
+                    if (
+                        meta &&
+                        typeof meta === "object" &&
+                        !Array.isArray(meta)
+                    )
+                        books.push(candidate.basename);
+                } catch (error) {
+                    if (
+                        error instanceof SyntaxError ||
+                        (error as { status?: number }).status === 404
+                    )
+                        continue;
+                    throw error;
+                }
+            }
+            return books;
         } catch (e: any) {
             if (e?.status === 404) return [];
             throw e;

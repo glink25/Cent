@@ -10,7 +10,7 @@ function PreviewTitle() {
     return t("import-preview");
 }
 
-const [ImportPreviewProvider, showImportPreview] = createConfirmProvider<
+const [ImportPreviewProvider, , openImportPreview] = createConfirmProvider<
     PreviewInput,
     number
 >(PreviewForm, {
@@ -26,16 +26,22 @@ export async function previewImport(
     data: ImportData,
     target: ImportTarget,
     options?: Pick<PreviewInput, "deduplicateBy" | "sourceCurrency">,
+    signal?: AbortSignal,
 ) {
+    signal?.throwIfAborted();
     assertImportTarget(target);
-    const count = await showImportPreview({
-        data,
-        target,
-        ...options,
-    }).catch((error: unknown) => {
-        if (!isCancelError(error)) throw error;
-        return undefined;
-    });
+    const preview = openImportPreview({ data, target, ...options });
+    const cancel = () => preview.cancel();
+    signal?.addEventListener("abort", cancel, { once: true });
+    let count: number | undefined;
+    try {
+        count = await preview.promise.catch((error: unknown) => {
+            if (!isCancelError(error)) throw error;
+            return undefined;
+        });
+    } finally {
+        signal?.removeEventListener("abort", cancel);
+    }
     if (count && count > 0)
         measure("bill_created", { source: "import", item_count: count });
     return count !== undefined;

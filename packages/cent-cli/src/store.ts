@@ -59,11 +59,25 @@ function isAction(value: unknown): value is FullAction<Bill> {
 }
 
 export async function readBook(path: string) {
-    const dir = await realpath(path);
+    const dir = await realpath(path).catch((error) => {
+        if (error.code === "ENOENT")
+            throw new Error(
+                `Ledger directory does not exist: ${path}. Create a ledger in Cent first, or select an existing directory containing meta.json.`,
+            );
+        throw error;
+    });
     await checkIdle(dir);
-    const chunks = await bookFiles(dir);
     const files = new Map<string, FileState>();
-    const metaFile = await readRegular(join(dir, "meta.json"));
+    const metaFile = await readRegular(join(dir, "meta.json")).catch(
+        (error) => {
+            if (error.code === "ENOENT")
+                throw new Error(
+                    `No meta.json in ${dir}. --dir must point to one ledger, not its parent folder. For example: --dir ./cent-test/dairy. In Cent folder sync, select ./cent-test and add a discovered ledger.`,
+                );
+            throw error;
+        },
+    );
+    const chunks = await bookFiles(dir);
     files.set("meta.json", metaFile);
     const meta = parseFile(metaFile, "meta.json");
     if (!isRecord(meta)) throw new Error("Expected an object in meta.json");

@@ -161,7 +161,11 @@ const searchAliases: Record<string, string> = {
     "ledger.getMetadata":
         "账本信息 分类 标签 成员 币种 categories tags currency ledger metadata",
     "ledger.listObjects": "账本对象 小组件 筛选器 对象 filters objects",
-    "ledger.importBills": "导入账单 批量录入 导入 import statement",
+    "ledger.importBills":
+        "添加账单 导入预览 批量录入 导入 import statement preview",
+    "widgets.createWidget":
+        "创建小组件 新建小组件 编辑器 安装预览 create widget editor preview",
+    "widgets.modifyWidget": "更新小组件 删除小组件 update remove widget",
     "ledger.modifyBills":
         "修改账单 删除账单 新增账单 edit update create delete bills",
     "ledger.editMetadata": "修改账本分类 修改标签 update ledger categories",

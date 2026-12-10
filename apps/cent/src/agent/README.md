@@ -1,6 +1,6 @@
 # Cent Agent runtime
 
-The internal Assistant and external Agent API share `runtime.ts`. `operations.ts` defines read operations against an injected `AgentDataHost`; `web-host.ts` binds storage and computes widget metadata. Widget preview/editor actions currently use the existing Web host UI.
+The internal Assistant and external Agent API share `runtime.ts`; internal chat uses dedicated import/widget previews while the external API retains structured change proposals. `operations.ts` defines read operations against an injected `AgentDataHost`; `web-host.ts` binds storage and computes widget metadata. Widget preview/editor actions currently use the existing Web host UI.
 
 ## Tools
 
@@ -21,7 +21,7 @@ The internal Assistant and external Agent API share `runtime.ts`. `operations.ts
 
 ## Widget workflow
 
-Load the `widget` manual, use API 2.0, validate with `validateWidget`, then native `modifyWidget`. Validation runs render/computed only; it is not proof that all interaction handlers work. The change card shows the diff and requested permissions before committing. Updates retain instance ID and storage. Installed source is available through `widgets`.
+Load the `widget` manual, use API 2.0, validate with `validateWidget`, then prefer `widgets.createWidget` in chat to open the editor. External hosts without the editor use `widgets.modifyWidget` action create. Updates and removals use `widgets.modifyWidget`. Validation runs render/computed only; it is not proof that all interaction handlers work. The editor or change card shows requested permissions before committing. User cancellation must not be retried through another write tool. Updates retain instance ID and storage. Installed source is available through `widgets`.
 
 ## Migration and validation
 
@@ -36,3 +36,5 @@ Run Chaty and Zen tests, Cent typecheck, production build, and `node --test apps
 - Worker execution retains the existing isolation architecture and RPC-wait timeout policy; hardening and complete progress/cancellation propagation require further work.
 - Chaty has turn grouping and active-tool state; rich host result cards and detailed child RPC activity are pending.
 - Native Zen bridge clients require real platform verification. Existing saved content is covered by read-only projection tests, not a full synchronization round-trip test.
+
+Chat bill imports use `ledger.importBills` to open the existing import preview. `ledger.editMetadata` changes ledger configuration. External Agent and CLI imports retain the structured mutation contract.
