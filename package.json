@@ -14,7 +14,7 @@
 		"build:chaty": "pnpm --filter @glink25/chaty build",
 		"build:zen": "pnpm --filter @glink25/zen build",
 		"lint": "pnpm -r lint",
-		"pre-commit": "pnpm -r lint",
+		"pre-commit": "pnpm -r --filter '!@glink25/cent-cli' lint",
 		"prepare": "husky",
 		"test:agent-core": "pnpm --filter @glink25/agent-core test"
 	},

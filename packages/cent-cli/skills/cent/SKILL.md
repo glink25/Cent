@@ -1,7 +1,18 @@
 ---
 name: cent
-description: Query and update a local Cent ledger with cent-cli. Use for Cent bill searches, summaries, bill imports and edits, ledger configuration, attachments, or widget source when the user has a file-backed Cent ledger.
+description: Use for Cent ledger searches, summaries, imports, edits, configuration, attachments, or widgets, and for questions about Cent's open-source code, ledger design, or Widget API.
 ---
+
+## Find Cent documentation
+
+Open the source that fits the task. You can read these public documents without a ledger.
+
+- For app behavior or implementation, start with the [Cent README](https://raw.githubusercontent.com/glink25/oncent-next/main/README.md), then search the [open-source repository](https://github.com/glink25/oncent-next) for the relevant code.
+- For the ledger model, amount conventions, accounts, transfers, or reimbursements, read the [Cent design principles](https://raw.githubusercontent.com/glink25/oncent-next/main/apps/cent/src/agent/cent-principles.md).
+- Before creating or changing a widget, read both the [widget authoring skill](https://raw.githubusercontent.com/glink25/oncent-next/main/apps/cent/src/components/assistant/tools/widget-tool/skill.md) and the [Widget API 2.0 specification](https://raw.githubusercontent.com/glink25/oncent-next/main/apps/cent/src/components/widget/core/WIDGET_V2_API.md).
+- For the import format supported by Cent, read the [smart import guide](https://raw.githubusercontent.com/glink25/oncent-next/main/docs/contributing/smart-import.md). For the CLI import command's input schema, run `ledger import-bills --help --json`.
+
+## Read the ledger
 
 Use `npx -y @glink25/cent-cli` with the path to one existing ledger directory containing `meta.json` and any `ledger-*.json` chunks. Use the CLI to read and write those files. Ask which ledger the user means if more than one matches. A browser-only offline ledger needs to be moved to a file-backed Cent ledger first.
 
@@ -19,8 +30,6 @@ for example `--dir ./cent-test/dairy` or `--dir ./cent-test/cent-journal-a`.
 Directory names do not need a `cent-journal-` prefix. No extra `cent/` wrapper
 or `cent-storage-id` marker is required. For an old folder-mode layout, reselect
 the old `cent` subdirectory in Cent; do not move or rewrite the ledger files.
-
-## Read the ledger
 
 - Use `ledger get-metadata --dir <ledger>` to resolve category, tag, currency and member IDs. Use `--viewer-id <name>` for a text ID or `--viewer-id-number <id>` for a numeric Cent ID. Folder mode normally uses the text ID `me`. A Git username is different from a numeric Cent user ID.
 - Use `ledger query-bills` or `list --json` for individual bills, `ledger aggregate-bills` for totals, and `ledger list-objects` for budgets, saved filters, scheduled bills and widget configuration. Use the returned `nextOffset` with the same filters to read another page. Use `widgets list` for widget source or `attachments read-bill-image` with a bill ID and attachment ID for a locally available image.
