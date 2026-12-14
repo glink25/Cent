@@ -193,7 +193,6 @@ function Form({ onCancel }: { onCancel?: () => void }) {
                                     // 显示复制成功的提示消息，持续时间为 2 秒
                                     toast.success(
                                         t("quick-entry-config-copied"),
-                                        { duration: 2000 },
                                     );
                                 }}
                                 className="w-full"

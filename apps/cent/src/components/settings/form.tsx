@@ -72,7 +72,7 @@ function UserInfo() {
                 </div>
             </div>
             <div className="flex items-center gap-2">
-                {expired && (
+                {expired && StorageAPI.type !== "folder" && (
                     <Button
                         size="sm"
                         variant="outline"

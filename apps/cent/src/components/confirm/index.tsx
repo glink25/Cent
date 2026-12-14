@@ -1,6 +1,7 @@
 import { VisuallyHidden } from "radix-ui";
 import { type ReactNode, useEffect, useMemo, useRef } from "react";
 import { useShallow } from "zustand/shallow";
+import { useUserStore } from "@/store/user";
 import { cn } from "@/utils";
 import {
     Dialog,
@@ -42,6 +43,9 @@ export default function createConfirmProvider<Value, Returned = Value>(
     const instanceId = `confirm_${Math.random().toString(36).slice(2, 9)}`;
 
     function Confirm() {
+        const folderExpired =
+            useUserStore((state) => state.expired) &&
+            localStorage.getItem("SYNC_ENDPOINT") === "folder";
         const returnFocusRef = useRef<HTMLElement | null>(null);
         // 2. 仅监听属于自己 ID 的那部分状态
         const state = useGlobalConfirmStore(
@@ -104,15 +108,24 @@ export default function createConfirmProvider<Value, Returned = Value>(
             <Dialog
                 key={openId}
                 open={visible}
+                modal={!folderExpired}
                 onOpenChange={(v) => {
                     if (!v) onCancel();
                 }}
             >
                 <DialogPortal onExitComplete={onExitComplete}>
-                    <DialogOverlay
-                        className="fixed inset-0 bg-black/50"
-                        style={layerStyle}
-                    />
+                    {folderExpired ? (
+                        <div
+                            aria-hidden="true"
+                            className="fixed inset-0 bg-black/50"
+                            style={layerStyle}
+                        />
+                    ) : (
+                        <DialogOverlay
+                            className="fixed inset-0 bg-black/50"
+                            style={layerStyle}
+                        />
+                    )}
                     <div
                         className="fixed top-0 left-0 w-full h-full flex justify-center items-center pointer-events-none"
                         style={layerStyle}
@@ -181,7 +194,14 @@ export default function createConfirmProvider<Value, Returned = Value>(
                                     target.focus({ preventScroll: true });
                             }}
                             onInteractOutside={(e) => {
-                                if (!dialogModalClose) e.preventDefault();
+                                const target = e.target;
+                                if (
+                                    !dialogModalClose ||
+                                    (target instanceof Element &&
+                                        target.closest("[data-sonner-toaster]"))
+                                ) {
+                                    e.preventDefault();
+                                }
                             }}
                         >
                             <VisuallyHidden.Root>

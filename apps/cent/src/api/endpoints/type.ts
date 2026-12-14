@@ -53,6 +53,9 @@ export type SyncEndpoint = {
     onSync: (processor: (finished: Promise<void>) => void) => () => void;
     toSync: () => Promise<any>;
 
+    folderViewer?: (book: string) => Promise<Bill["creatorId"]>;
+    switchFolderViewer?: (book: string, member: string) => Promise<boolean>;
+
     getUserInfo: (id?: string) => Promise<UserInfo>;
     getCollaborators: (id: string) => Promise<UserInfo[]>;
 

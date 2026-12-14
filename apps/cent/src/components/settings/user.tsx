@@ -1,3 +1,4 @@
+import { loadStorageAPI } from "@/api/storage/dynamic";
 import { useCreators } from "@/hooks/use-creator";
 import PopupLayout from "@/layouts/popup-layout";
 import { useIntl } from "@/locale";
@@ -14,6 +15,7 @@ function Form({ onCancel }: { onCancel?: () => void }) {
     const { id, avatar_url, name: myName } = useUserStore();
     const { currentBookId } = useBookStore();
     const creators = useCreators();
+    const folder = localStorage.getItem("SYNC_ENDPOINT") === "folder";
 
     const toEditName = async (user: { id: string }) => {
         const newName = (await modal.prompt({
@@ -66,7 +68,7 @@ function Form({ onCancel }: { onCancel?: () => void }) {
             </div>
             <div className="divide-y divide-solid flex flex-col overflow-hidden gap-2">
                 {creators
-                    .filter((u) => u.id !== id)
+                    .filter((u) => u.id !== String(id))
                     .map((user) => {
                         return (
                             <div
@@ -115,14 +117,34 @@ function Form({ onCancel }: { onCancel?: () => void }) {
                                     >
                                         <i className="icon-[mdi--pencil]" />
                                     </Button>
-                                    <Button size={"sm"} asChild>
-                                        <a
-                                            href={`https://github.com/${currentBookId}/settings/access`}
-                                            target="_blank"
+                                    {folder ? (
+                                        <Button
+                                            size="sm"
+                                            onClick={async () => {
+                                                const { StorageAPI } =
+                                                    await loadStorageAPI();
+                                                if (
+                                                    currentBookId &&
+                                                    (await StorageAPI.switchFolderViewer?.(
+                                                        currentBookId,
+                                                        user.id,
+                                                    ))
+                                                )
+                                                    location.reload();
+                                            }}
                                         >
-                                            <i className="icon-[mdi--settings]" />
-                                        </a>
-                                    </Button>
+                                            {t("folder-switch-user")}
+                                        </Button>
+                                    ) : (
+                                        <Button size={"sm"} asChild>
+                                            <a
+                                                href={`https://github.com/${currentBookId}/settings/access`}
+                                                target="_blank"
+                                            >
+                                                <i className="icon-[mdi--settings]" />
+                                            </a>
+                                        </Button>
+                                    )}
                                 </div>
                             </div>
                         );

@@ -51,8 +51,10 @@ export const useUserStore = create<UserStore>()(
                     set(
                         produce((state: UserStore) => {
                             state.avatar_url = res.avatar_url;
-                            state.name = res.name;
-                            state.id = res.id;
+                            if (!StorageAPI.folderViewer || !state.id) {
+                                state.name = res.name;
+                                state.id = res.id;
+                            }
                             state.expired = undefined;
                         }),
                     );
@@ -126,6 +128,8 @@ export const useUserStore = create<UserStore>()(
                     );
                     return res;
                 };
+                if (localStorage.getItem("SYNC_ENDPOINT") === "folder")
+                    return run();
                 const cachedCollaborators = get().cachedCollaborators;
                 if (cachedCollaborators[repo]) {
                     run();

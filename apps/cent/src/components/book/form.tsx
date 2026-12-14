@@ -1,5 +1,4 @@
 import { useEffect, useState } from "react";
-import { authorizeFolder } from "@/api/endpoints/folder";
 import type { Book } from "@/api/endpoints/type";
 import { loadStorageAPI } from "@/api/storage/dynamic";
 import { useIntl } from "@/locale";
@@ -136,16 +135,6 @@ export function BookForm() {
                     </div>
                 ) : (
                     <div className="flex-1">{t("no-books-go-create-one")}</div>
-                )}
-                {needsFolderAuth && (
-                    <Button
-                        variant="outline"
-                        onClick={() => {
-                            void authorizeFolder(modal);
-                        }}
-                    >
-                        {t("re-login")}
-                    </Button>
                 )}
                 <Button
                     disabled={creating || needsFolderAuth}

@@ -182,9 +182,19 @@ export const useLedgerStore = create<LedgerStore>()((set) => {
             if (!currentBookId) {
                 return;
             }
-            await updateBillList(MIN_SIZE);
+            if (!StorageAPI.folderViewer) await updateBillList(MIN_SIZE);
             await StorageAPI.initBook(currentBookId);
             if (useBookStore.getState().currentBookId !== currentBookId) return;
+            if (StorageAPI.folderViewer) {
+                const id = await StorageAPI.folderViewer(currentBookId);
+                if (useBookStore.getState().currentBookId !== currentBookId)
+                    return;
+                useUserStore.setState({
+                    id,
+                    name: String(id),
+                    avatar_url: "/icon.png",
+                });
+            }
             await updateBillList(MIN_SIZE, true);
             StorageAPI.toSync();
         } catch (err) {

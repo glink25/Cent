@@ -5,6 +5,7 @@ import { t } from "@/locale";
 import { createWebDAVSyncer, type TidalFileClient } from "@/tidal/web-dav";
 import type { SyncEndpointFactory } from "../type";
 import { createFileEndpoint } from "../web-dav";
+import { folderIdentityKey, folderMembers } from "./identity";
 
 type Directory = FileSystemDirectoryHandle &
     AsyncIterable<[string, FileSystemFileHandle | Directory]> & {
@@ -54,7 +55,11 @@ export async function authorizeFolder(modal: Modal) {
         } finally {
             db.close();
         }
-        if (localStorage.getItem("SYNC_ENDPOINT") !== "folder") {
+        if (
+            localStorage.getItem("SYNC_ENDPOINT") !== "folder" ||
+            localStorage.getItem(scopeKey) !== id ||
+            localStorage.getItem("cent-folder-layout") !== "direct"
+        ) {
             localStorage.removeItem("book-store");
             localStorage.removeItem("user-store");
         }
@@ -69,6 +74,19 @@ export async function authorizeFolder(modal: Modal) {
             error instanceof Error ? error.message : String(error),
         );
     }
+}
+
+export function showFolderReLoginToast(modal: Modal) {
+    modal.toast.error(t("folder-authorization-expired"), {
+        id: "folder-authorization-expired",
+        action: {
+            label: t("re-login"),
+            onClick: (event) => {
+                event.preventDefault();
+                void authorizeFolder(modal);
+            },
+        },
+    });
 }
 
 function segments(path: string) {
@@ -231,14 +249,6 @@ export const FolderEndpoint: SyncEndpointFactory = {
             if (expired) return;
             expired = true;
             window.dispatchEvent(new Event("cent-folder-expired"));
-            modal.toast.error(t("folder-authorization-expired"), {
-                action: {
-                    label: t("re-login"),
-                    onClick: () => {
-                        void authorizeFolder(modal);
-                    },
-                },
-            });
         };
         const root = async () => {
             const db = await database();
@@ -285,8 +295,47 @@ export const FolderEndpoint: SyncEndpointFactory = {
                 ),
             deleteBookMessage: () => t("folder-delete-book-manually"),
         });
+        const members = async (book: string) =>
+            folderMembers(
+                await endpoint.getMeta(book),
+                await endpoint.getAllItems(book),
+                await endpoint.getAllZenItems(book),
+            );
+        let viewerBook: string | undefined;
+        const assertCanWrite = (book: string) => {
+            if (expired) throw new Error(t("folder-authorization-expired"));
+            if (viewerBook !== book) throw new Error(t("loading-books"));
+        };
         return {
             ...endpoint,
+            batch: async (...args) => {
+                assertCanWrite(args[0]);
+                return endpoint.batch(...args);
+            },
+            batchZen: async (...args) => {
+                assertCanWrite(args[0]);
+                return endpoint.batchZen(...args);
+            },
+            folderViewer: async (book) => {
+                const list = await members(book);
+                const saved = localStorage.getItem(folderIdentityKey(id, book));
+                viewerBook = book;
+                return (
+                    list.find((member) => String(member) === saved) ?? list[0]
+                );
+            },
+            switchFolderViewer: async (book, member) => {
+                if (!(await members(book)).some((id) => String(id) === member))
+                    return false;
+                localStorage.setItem(folderIdentityKey(id, book), member);
+                return true;
+            },
+            getCollaborators: async (book) =>
+                (await members(book)).map((member) => ({
+                    id: String(member),
+                    name: String(member),
+                    avatar_url: "/icon.png",
+                })),
             logout: async () => {
                 await endpoint.logout();
                 const db = await database();
