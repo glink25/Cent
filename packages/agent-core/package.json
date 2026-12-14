@@ -16,6 +16,7 @@
 		"./ledger-tools": "./src/ledger-tools.ts"
 	},
 	"scripts": {
+		"test:core": "vitest run src/bridge/tool-authorization.test.ts",
 		"test": "vitest run"
 	},
 	"dependencies": {

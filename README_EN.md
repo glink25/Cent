@@ -225,4 +225,6 @@ Thank you for your support! Cent is currently maintained by a single developer, 
 
 ## Testing and deployment
 
+Run `pnpm test:core` and any affected suites during development. Use `pnpm test:all` for full regression testing. See [AGENTS.md](AGENTS.md).
+
 Run `pnpm build` locally. Merge changes into `pre`, run `git push origin pre`, and verify them in the preview environment. After testing, merge the same changes into `main`, run `git push origin main`, and check the production site.

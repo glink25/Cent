@@ -126,7 +126,7 @@ test("replays Web actions, paginates across processes, and reads local attachmen
     );
 });
 
-test("preview is read-only, writes share Web validation, and widgets are stored without running", async (t) => {
+test("core: preview is read-only and writes share Web validation", async (t) => {
     const dir = await fixture(t);
     const viewer = ["--viewer-id", "me"];
     const apply = { flags: [...viewer, "--apply"] };
@@ -159,6 +159,11 @@ test("preview is read-only, writes share Web validation, and widgets are stored 
     assert.equal(call(dir, "ledger query-bills").items[0].comment, "Fixed");
     call(dir, "ledger modify-bills", { action: "delete", ids: [id] }, apply);
     assert.deepEqual(call(dir, "ledger query-bills").items, []);
+});
+
+test("widgets are stored without running", async (t) => {
+    const dir = await fixture(t);
+    const apply = { flags: ["--viewer-id", "me", "--apply"] };
     const code =
         "/**\n * @widget-api 2.0\n * @name Demo\n * @permissions storage\n */\nthrow new Error('never run in CLI');";
     const widget = call(
@@ -206,7 +211,7 @@ test("preview is read-only, writes share Web validation, and widgets are stored 
     assert.deepEqual(after.untouched, meta.untouched);
 });
 
-test("CLI and Web Tidal produce identical chunks and metadata at a split", async (t) => {
+test("core: CLI and Web Tidal produce identical chunks and metadata at a split", async (t) => {
     const dir = await fixture(t);
     const web = await mkdtemp(join(tmpdir(), "cent-web-"));
     t.after(() => rm(web, { recursive: true, force: true }));
@@ -314,7 +319,7 @@ syncBuiltinESMExports();`;
     );
 });
 
-test("invalid chunks block writes and interrupted commits roll back without overwriting conflicts", async (t) => {
+test("core: invalid chunks block writes and interrupted commits roll back without overwriting conflicts", async (t) => {
     const dir = await fixture(t);
     const apply = { flags: ["--viewer-id", "me", "--apply"] };
     await writeFile(join(dir, "ledger-1000.json"), "[]");
@@ -362,7 +367,7 @@ test("invalid chunks block writes and interrupted commits roll back without over
     assert.equal(await readFile(join(dir, "meta.json"), "utf8"), pretty(meta));
 });
 
-test("detects external edits and rolls back a failed multi-file write", async (t) => {
+test("core: detects external edits and rolls back a failed multi-file write", async (t) => {
     const dir = await fixture(t);
     const preload = join(dir, "before-replace.mjs");
     const input = {

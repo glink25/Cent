@@ -29,6 +29,7 @@
 	},
 	"scripts": {
 		"build": "node build.mjs",
+		"test:core": "pnpm run build && node --test --test-name-pattern='^core: ' test/cli.test.mjs",
 		"test": "pnpm run build && node --test test/*.test.mjs",
 		"prepack": "node build.mjs",
 		"lint": "tsc --project tsconfig.json && biome check --diagnostic-level error"
