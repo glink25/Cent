@@ -59,6 +59,7 @@ export const useUserStore = create<UserStore>()(
                         }),
                     );
                 } catch (error) {
+                    if (StorageAPI.type === "github") throw error;
                     if ((error as Error)?.message.includes("Bad credentials")) {
                         const { toast } = await toastLib;
                         toast.error(
@@ -87,6 +88,29 @@ export const useUserStore = create<UserStore>()(
                 }
             };
 
+            window.addEventListener("cent-github-expired", async () => {
+                if (
+                    (localStorage.getItem("SYNC_ENDPOINT") ?? "github") !==
+                        "github" ||
+                    get().expired
+                )
+                    return;
+                set({ expired: true });
+                const { toast } = await toastLib;
+                const { StorageAPI } = await loadStorageAPI();
+                toast.error(
+                    t(
+                        "token-expired-please-re-login-to-github-from-setting-page",
+                    ),
+                    {
+                        position: "top-center",
+                        action: {
+                            label: t("re-login"),
+                            onClick: () => StorageAPI.loginWith("github"),
+                        },
+                    },
+                );
+            });
             window.addEventListener("cent-folder-expired", () => {
                 set({ expired: true });
             });
@@ -153,6 +177,16 @@ export const useUserStore = create<UserStore>()(
         {
             name: "user-store",
             storage: createJSONStorage(() => localStorage),
+            // A previous network failure must not restore a stale GitHub warning.
+            merge: (saved, state) => {
+                const merged = { ...state, ...(saved as Partial<UserStore>) };
+                if (
+                    (localStorage.getItem("SYNC_ENDPOINT") ?? "github") ===
+                    "github"
+                )
+                    merged.expired = undefined;
+                return merged;
+            },
             version: 0,
         },
     ),

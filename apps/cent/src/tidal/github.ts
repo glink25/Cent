@@ -93,7 +93,7 @@ async function blobToBase64(blob: Blob): Promise<string> {
  * args: { auth: ()=>Promise<{ accessToken, refreshToken? }>, repoPrefix?:string, entryName?:string }
  */
 export const createGithubSyncer = (config: {
-    auth: any;
+    auth: (rejected?: string) => Promise<{ accessToken: string }>;
     repoPrefix: string;
     entryName: string;
 }): Syncer => {
@@ -103,17 +103,33 @@ export const createGithubSyncer = (config: {
         entryName = "entry",
     } = config || {};
 
-    const getOctokit = (() => {
-        let oc: Octokit | undefined;
-        return async () => {
-            if (!oc) {
-                const Octokit = await loadOctokit();
+    let client: Promise<Octokit> | undefined;
+    const getOctokit = () => {
+        client ??= loadOctokit().then((Client) => {
+            const octokit = new Client();
+            // The hook runs for every page and every request made by either syncer.
+            octokit.hook.wrap("request", async (request, options) => {
+                const send = (token: string) =>
+                    request({
+                        ...options,
+                        headers: {
+                            ...options.headers,
+                            authorization: `Bearer ${token}`,
+                        },
+                    });
                 const { accessToken } = await auth();
-                oc = new Octokit({ auth: accessToken });
-            }
-            return oc;
-        };
-    })();
+                try {
+                    return await send(accessToken);
+                } catch (error) {
+                    if ((error as { status?: number }).status !== 401)
+                        throw error;
+                    return send((await auth(accessToken)).accessToken);
+                }
+            });
+            return octokit;
+        });
+        return client;
+    };
 
     // fetch repo tree -> structure
     const fetchStructure = async (storeFullName: string) => {
@@ -332,16 +348,21 @@ export const createGithubSyncer = (config: {
             .replace("HEAD/", "")
             .split("/");
         const { accessToken } = await auth();
-        const res = await fetch(
-            `https://api.github.com/repos/${owner}/${repo}/contents/${paths.join("/")}`,
-            {
-                headers: {
-                    Authorization: `Bearer ${accessToken}`,
-                    Accept: "application/vnd.github.v3.raw",
-                    "X-GitHub-Api-Version": "2022-11-28",
+        const send = (accessToken: string) =>
+            fetch(
+                `https://api.github.com/repos/${owner}/${repo}/contents/${paths.join("/")}`,
+                {
+                    headers: {
+                        Authorization: `Bearer ${accessToken}`,
+                        Accept: "application/vnd.github.v3.raw",
+                        "X-GitHub-Api-Version": "2022-11-28",
+                    },
                 },
-            },
-        );
+            );
+        let res = await send(accessToken);
+        if (res.status === 401)
+            res = await send((await auth(accessToken)).accessToken);
+        if (!res.ok) throw new Error(`GitHub attachment HTTP ${res.status}`);
         const blob = await res.blob();
         // Convert blob to File so caller can use it
         const name = pathToName(paths.join("/"));
