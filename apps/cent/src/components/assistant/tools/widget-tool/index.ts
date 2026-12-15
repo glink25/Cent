@@ -1,9 +1,9 @@
 import { z } from "zod";
 import { createTool } from "@/assistant";
 import { parseSkillMetadata } from "@/assistant/parser";
+import { isCancelError } from "@/components/confirm/state";
 import widgetApiDoc from "@/components/widget/core/WIDGET_V2_API.md?raw";
 import { openWidgetEdit } from "@/components/widget/edit-form";
-import type { Widget } from "@/components/widget/type";
 import widgetSkill from "./skill.md?raw";
 
 export const CreateWidgetTool = createTool({
@@ -25,13 +25,22 @@ export const CreateWidgetTool = createTool({
     }),
     handler: async (arg: { code: string }, ctx) => {
         ctx.signal?.throwIfAborted();
-        const editor = openWidgetEdit({ code: arg.code } as Widget);
+        const editor = openWidgetEdit({
+            id: "",
+            name: "",
+            createdAt: 0,
+            updatedAt: 0,
+            code: arg.code,
+            permissions: [],
+            settings: {},
+        });
         const cancel = () => editor.cancel();
         ctx.signal?.addEventListener("abort", cancel, { once: true });
         try {
             await editor.promise;
             return { saved: true, cancelled: false };
-        } catch {
+        } catch (error) {
+            if (!isCancelError(error)) throw error;
             return { saved: false, cancelled: true };
         } finally {
             ctx.signal?.removeEventListener("abort", cancel);

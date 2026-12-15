@@ -1,5 +1,6 @@
 import type { Bill } from "@/ledger/type";
 import { useIntl } from "@/locale";
+import { cn } from "@/utils";
 import compileWidget from "./core/compile";
 import InteractiveWidget from "./interactive";
 import type { Widget } from "./type";
@@ -26,7 +27,7 @@ export default function WidgetPreview({
             key={`${widget.id}:${widget.code}`}
             widget={widget}
             bills={bills}
-            className={className}
+            className={cn("max-h-[300px]", className)}
             initialView={initialView}
         />
     );

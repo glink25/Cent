@@ -82,7 +82,11 @@ const isMoneyMatched = (
     return bill.amount <= max && bill.amount >= min;
 };
 const isUserMatched = (bill: Bill, uids?: (string | number)[]) => {
-    return uids?.length ? uids.some((u) => bill.creatorId === u) : true;
+    if (!uids?.length) return true;
+    return (
+        bill.creatorId != null &&
+        uids.some((id) => String(id) === String(bill.creatorId))
+    );
 };
 const isCateMatched = (bill: Bill, cates?: string[]) => {
     return cates?.length ? cates.some((c) => bill.categoryId === c) : true;

@@ -68,13 +68,12 @@ export function useQuickEntryByClipboard() {
                     source: "clipboard",
                     item_count: 1,
                 });
-                toast.success(t("quick-entry-success"), { duration: 2000 });
+                toast.success(t("quick-entry-success"));
             };
             const { text } = await readClipboard();
             if (text === null) {
                 toastId = toast(t("read-bill-from-clipboard"), {
                     className: "[&>[data-content]]:flex-1",
-                    duration: 5000,
                     position: "top-center",
                     action: (
                         <Button

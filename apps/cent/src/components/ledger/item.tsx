@@ -187,8 +187,10 @@ export default function BillItem({
 
     const { id: selfId } = useUserStore();
     const creators = useCreators();
-    const creator = creators.find((c) => c.id === bill.creatorId);
-    const isMe = creator?.id === selfId;
+    const authorId =
+        bill.creatorId == null ? undefined : String(bill.creatorId);
+    const creator = creators.find((c) => String(c.id) === authorId);
+    const isMe = authorId === String(selfId);
     const tags = bill.tagIds
         ?.map((id) => allTags.find((t) => t.id === id))
         .filter((v) => v !== undefined);
@@ -203,7 +205,7 @@ export default function BillItem({
         <BaseBillItem
             category={category}
             tags={tags}
-            creatorLabel={isMe ? t("me") : (creator?.name ?? "unknown-user")}
+            creatorLabel={isMe ? t("me") : (creator?.name ?? t("unknown-user"))}
             targetCurrency={currency}
             currencyAmount={bill.currency?.amount}
             type={bill.type}

@@ -251,4 +251,6 @@ Thank you to all donors who support the Cent project! Your support is the drivin
 
 ## 测试与更新
 
+日常执行 `pnpm test:core` 并补跑相关专项。完整回归执行 `pnpm test:all`。详见[测试规范](AGENTS.md)。
+
 本地执行 `pnpm build`。将修改合入 `pre`，运行 `git push origin pre`，在预览环境验证。测试通过后，将同一批修改合入 `main`，运行 `git push origin main`，检查正式站点。

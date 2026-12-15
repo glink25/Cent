@@ -1,10 +1,13 @@
-import { chmod, copyFile } from "node:fs/promises";
+import { chmod, copyFile, readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 
 const root = fileURLToPath(new URL(".", import.meta.url));
 const outfile = resolve(root, "dist/cent-cli.mjs");
+const { version } = JSON.parse(
+    await readFile(resolve(root, "package.json"), "utf8"),
+);
 
 await build({
     absWorkingDir: root,
@@ -14,6 +17,7 @@ await build({
     platform: "node",
     target: "node22",
     format: "esm",
+    define: { CENT_CLI_VERSION: JSON.stringify(version) },
     alias: {
         "@": resolve(root, "../../apps/cent/src"),
     },

@@ -56,14 +56,14 @@ export default function BillInfo({
     const { baseCurrency, allCurrencies } = useCurrency();
 
     const creators = useCreators();
-    const creator = creators.find((c) => c.id === edit?.creatorId);
+    const authorId =
+        edit?.creatorId == null ? undefined : String(edit.creatorId);
+    const creator = creators.find((c) => String(c.id) === authorId);
+    const isMe = authorId === String(curUserId);
     const { tags: allTags } = useTag();
     const tags = edit?.tagIds
         ?.map((id) => allTags.find((t) => t.id === id))
         .filter((v) => v !== undefined);
-    const { name, id } = creator ?? { name: undefined, id: undefined };
-    const { id: selfId } = useUserStore();
-    const isMe = id === selfId;
 
     const { scheduleds } = useScheduled();
 
@@ -71,9 +71,7 @@ export default function BillInfo({
         return null;
     }
     const categoryInfo = categories.find((c) => c.id === edit.categoryId);
-    const canEdit =
-        edit.creatorId === curUserId ||
-        creators.every((c) => c.id !== edit.creatorId);
+    const canEdit = isMe || !creator;
 
     const toEdit = async () => {
         if (edit?.id) {
@@ -186,7 +184,11 @@ export default function BillInfo({
                         </div>
                         <div className="flex justify-between items-center my-1 gap-2">
                             <div>{t("creator")}:</div>
-                            <div>{isMe ? t("me") : name}</div>
+                            <div>
+                                {isMe
+                                    ? t("me")
+                                    : (creator?.name ?? t("unknown-user"))}
+                            </div>
                         </div>
                         <div className="flex justify-between items-center my-1 gap-2">
                             <div>{t("time")}:</div>

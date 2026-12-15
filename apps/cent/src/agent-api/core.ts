@@ -1,6 +1,6 @@
 import { createCatalog } from "@glink25/agent-core/playground/catalog";
 import { z } from "zod";
-import { CentAgentConfig } from "@/agent/runtime";
+import { CentAgentConfig, CentExternalTools } from "@/agent/runtime";
 import { createTool, executeToolCall, type Tool } from "@/assistant";
 import { buildSkillMarkdown, buildToolList, type SkillContext } from "./skill";
 
@@ -25,7 +25,7 @@ const readDocs = createTool({
         return skill;
     },
 });
-const tools = [...CentAgentConfig.tools, readDocs] as Tool[];
+const tools = [...CentExternalTools, readDocs] as Tool[];
 const codeMode = tools.find((tool) => tool.name === "codemode");
 if (codeMode) {
     const index = tools.indexOf(codeMode);

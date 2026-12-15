@@ -369,7 +369,10 @@ export const matchFilterQuery = (
         case "TYPE":
             return bill.type === compiled.value;
         case "USER":
-            return compiled.ids.some((u) => bill.creatorId === u);
+            return (
+                bill.creatorId != null &&
+                compiled.ids.some((id) => String(id) === String(bill.creatorId))
+            );
         case "CATEGORY":
             return compiled.ids.some((c) => bill.categoryId === c);
         case "TAG":

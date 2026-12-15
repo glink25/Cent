@@ -1,6 +1,7 @@
 import { Toaster } from "@glink25/toast";
 import { useEffect, useRef } from "react";
 import { Outlet } from "react-router";
+import { showFolderReLoginToast } from "@/api/endpoints/folder";
 import Assistant from "@/components/assistant";
 import { usePageEnv } from "@/components/assistant/tools/env";
 import { AttachmentViewerProvider } from "@/components/attachment-viewer";
@@ -14,7 +15,7 @@ import { BudgetDetailProvider } from "@/components/budget/detail";
 import { CategoryListProvider } from "@/components/category";
 import { CurrencyListProvider } from "@/components/currency";
 import { ImportPreviewProvider } from "@/components/data-manager/preview-form";
-import { ModalProvider } from "@/components/modal";
+import modal, { ModalProvider } from "@/components/modal";
 import Navigation from "@/components/navigation";
 import {
     ScheduledEditProvider,
@@ -47,6 +48,12 @@ import { ZenDialogProvider } from "@/zen";
 let zenStatusMeasured = false;
 
 export default function MainLayout() {
+    const folderExpired =
+        useUserStore((state) => state.expired) &&
+        localStorage.getItem("SYNC_ENDPOINT") === "folder";
+    useEffect(() => {
+        if (folderExpired) showFolderReLoginToast(modal);
+    }, [folderExpired]);
     usePageEnv();
     useMeasurementUsageSnapshot();
     useQuickGoAdd();
@@ -114,7 +121,7 @@ export default function MainLayout() {
                 <ZenDialogProvider />
                 <ModalProvider />
                 <WebMcpApproval />
-                <Toaster />
+                <Toaster duration={Infinity} />
             </TooltipProvider>
         </ThemeProvider>
     );

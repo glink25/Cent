@@ -503,7 +503,6 @@ function notifyExternalChange(receipt: ChangeReceipt) {
         toast[status === "applied" ? "success" : "warning"](
             `${title} · ${count}/${proposal.diffs.length}`,
             {
-                duration: receipt.undo ? 10_000 : undefined,
                 className: receipt.undo ? "transition-none!" : undefined,
                 action: receipt.undo
                     ? {

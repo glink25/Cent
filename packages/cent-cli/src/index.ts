@@ -11,6 +11,7 @@ import { listWidgets, listWidgetsInput } from "@/agent/widget-data";
 import { installSkill } from "./install-skill";
 import { agentSnapshot, planFiles, readBook, type Viewer } from "./store";
 import { commit, recover } from "./transaction";
+import { notifyUpdate } from "./update-check";
 
 const commands = new Map<string, string>([
     ["list", "query"],
@@ -28,6 +29,14 @@ const commands = new Map<string, string>([
 
 const usage = `Usage: cent-cli <command> [options]
 
+A ledger is a directory containing meta.json, optional ledger-*.json bill
+chunks and assets/. --dir points to ONE ledger, not its parent folder.
+For cent-test/{cent-journal-a,dairy,other}, Cent folder sync selects cent-test;
+CLI selects --dir ./cent-test/dairy (or ./cent-test/cent-journal-a).
+In Cent: select Folder sync, choose the parent directory, then add an existing
+ledger from the discovered list. Use Cent's New ledger action to create one.
+The CLI does not create ledgers. No cent/ wrapper or storage ID file is needed.
+
 Data commands: --dir <ledger-directory> [--input <file|->]
   ${[...commands.keys()].join("\n  ")}
 
@@ -39,6 +48,7 @@ Data commands: --dir <ledger-directory> [--input <file|->]
 
 skill install --agent <codex|claude-code> [--force]
 skill install --skills-dir <directory> [--force]
+  Install the Cent skill for links to Cent source, design and Widget API docs.
 recover --dir <ledger-directory>
 
 Example:
@@ -111,8 +121,8 @@ function readViewer(textId?: string, numberId?: string): Viewer | undefined {
     return textId;
 }
 
-async function main() {
-    const { positionals, values } = parseArgs({
+function parseCommandLine() {
+    return parseArgs({
         allowPositionals: true,
         options: {
             dir: { type: "string" },
@@ -127,6 +137,12 @@ async function main() {
             force: { type: "boolean" },
         },
     });
+}
+
+async function main({
+    positionals,
+    values,
+}: ReturnType<typeof parseCommandLine>) {
     const command = positionals.join(" ");
     if (
         !command ||
@@ -282,7 +298,9 @@ async function main() {
 }
 
 try {
-    await main();
+    const args = parseCommandLine();
+    await main(args);
+    if (!args.values.json) await notifyUpdate();
 } catch (error) {
     process.stderr.write(
         `cent-cli: ${error instanceof Error ? error.message : String(error)}\n`,

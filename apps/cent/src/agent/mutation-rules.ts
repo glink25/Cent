@@ -325,7 +325,7 @@ export function createMutationTools({
             effect: "write",
             exposure: writable,
             describe:
-                "Propose creating, updating or removing a widget. Preview code via validateWidget first. Updates retain its ID and any unspecified settings/storage. Before proposing a widget deletion, remind the user to back up their data or test in a temporary empty ledger.",
+                "Propose creating, updating or removing a widget. For a new widget prefer widgets.createWidget when the host exposes its dedicated editor. Use this tool for updates/removals, or creation without an editor. Preview code via validateWidget first. Updates retain its ID and any unspecified settings/storage. Before proposing a widget deletion, remind the user to back up their data or test in a temporary empty ledger.",
             argSchema: widgetInput,
             returnSchema: z.unknown(),
             handler: (arg, ctx) =>

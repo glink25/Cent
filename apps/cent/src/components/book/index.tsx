@@ -1,7 +1,7 @@
 import { Dialog, VisuallyHidden } from "radix-ui";
 import { useIntl } from "@/locale";
 import { useBookStore } from "@/store/book";
-import { useIsLogin } from "@/store/user";
+import { useIsLogin, useUserStore } from "@/store/user";
 import { cn } from "@/utils";
 import { Button } from "../ui/button";
 import { BookForm } from "./form";
@@ -10,6 +10,9 @@ import { showBookGuide } from "./util";
 export default function BookGuide() {
     const t = useIntl();
     const isLogin = useIsLogin();
+    const folderExpired =
+        useUserStore((s) => s.expired) &&
+        localStorage.getItem("SYNC_ENDPOINT") === "folder";
     const { currentBookId } = useBookStore();
     if (!isLogin) {
         return null;
@@ -19,33 +22,25 @@ export default function BookGuide() {
     }
 
     return (
-        <Dialog.Root open={currentBookId === undefined}>
+        <Dialog.Root open={currentBookId === undefined} modal={!folderExpired}>
             <Dialog.Portal>
-                <Dialog.Overlay className="fixed z-[2] inset-0 bg-black/50 data-[state=open]:animate-overlay-show"></Dialog.Overlay>
-                <Dialog.Content>
+                {folderExpired ? (
+                    <div className="fixed z-[2] inset-0 bg-black/50" />
+                ) : (
+                    <Dialog.Overlay className="fixed z-[2] inset-0 bg-black/50 data-[state=open]:animate-overlay-show" />
+                )}
+                <Dialog.Content
+                    className={cn(
+                        "fixed z-[3] top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 bg-background max-h-[55vh] w-fit max-w-[500px] rounded-md data-[state=open]:animate-content-show",
+                    )}
+                >
                     <VisuallyHidden.Root>
                         <Dialog.Title>{t("select-a-book")}</Dialog.Title>
                         <Dialog.Description>
                             {t("select-a-book")}
                         </Dialog.Description>
                     </VisuallyHidden.Root>
-                    <div className="fixed z-[3] top-0 left-0 w-full h-full flex justify-center items-center pointer-events-none">
-                        <Dialog.Content
-                            className={cn(
-                                "bg-background max-h-[55vh] w-fit max-w-[500px] rounded-md data-[state=open]:animate-content-show",
-                            )}
-                        >
-                            <VisuallyHidden.Root>
-                                <Dialog.Title>
-                                    {t("select-a-book")}
-                                </Dialog.Title>
-                                <Dialog.Description>
-                                    {t("select-a-book")}
-                                </Dialog.Description>
-                            </VisuallyHidden.Root>
-                            <BookForm />
-                        </Dialog.Content>
-                    </div>
+                    <BookForm />
                 </Dialog.Content>
             </Dialog.Portal>
         </Dialog.Root>

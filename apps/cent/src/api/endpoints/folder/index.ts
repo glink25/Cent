@@ -5,6 +5,7 @@ import { t } from "@/locale";
 import { createWebDAVSyncer, type TidalFileClient } from "@/tidal/web-dav";
 import type { SyncEndpointFactory } from "../type";
 import { createFileEndpoint } from "../web-dav";
+import { folderIdentityKey, folderMembers } from "./identity";
 
 type Directory = FileSystemDirectoryHandle &
     AsyncIterable<[string, FileSystemFileHandle | Directory]> & {
@@ -25,7 +26,6 @@ const picker = () =>
 export const canPickFolder = () =>
     window.isSecureContext && typeof picker() === "function";
 const mode = { mode: "readwrite" } as const;
-const marker = "cent-storage-id";
 const scopeKey = "cent-folder-id";
 const activeScope =
     localStorage.getItem("SYNC_ENDPOINT") === "folder"
@@ -33,11 +33,6 @@ const activeScope =
         : null;
 export const folderStoragePrefix = () =>
     activeScope ? `folder-${activeScope}-` : "";
-window.addEventListener("storage", ({ key, newValue }) => {
-    if (key === scopeKey && activeScope && newValue !== activeScope) {
-        location.reload();
-    }
-});
 const database = () =>
     openDB("cent-folder", 1, {
         upgrade: (db) => db.createObjectStore("handles"),
@@ -48,73 +43,30 @@ const denied = (error: unknown) =>
     error instanceof DOMException &&
     (error.name === "NotAllowedError" || error.name === "SecurityError");
 
-async function readIdentity(root: Directory) {
-    const cent = await root.getDirectoryHandle("cent");
-    const file = await (await cent.getFileHandle(marker)).getFile();
-    const id = (await file.text()).trim().toLowerCase();
-    if (!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id))
-        throw new Error(t("folder-invalid-storage"));
-    return id;
-}
-
-async function initializeIdentity(root: Directory) {
-    try {
-        return await readIdentity(root);
-    } catch (error) {
-        if (!missing(error)) throw error;
-    }
-    const cent = await root.getDirectoryHandle("cent", { create: true });
-    const file = await (
-        await cent.getFileHandle(marker, { create: true })
-    ).createWritable();
-    const id = crypto.randomUUID();
-    await file.write(id);
-    await file.close();
-    return id;
-}
-
 export async function authorizeFolder(modal: Modal) {
     const choose = picker();
     if (!choose || !canPickFolder()) return;
-    const endpoint = localStorage.getItem("SYNC_ENDPOINT");
-    const expectedId =
-        endpoint === "folder" ? localStorage.getItem(scopeKey) : null;
     try {
         const root = await choose.call(window, mode);
-        await navigator.locks.request("cent-folder-authorize", async () => {
-            if (
-                localStorage.getItem("SYNC_ENDPOINT") !== endpoint ||
-                (endpoint === "folder" &&
-                    localStorage.getItem(scopeKey) !== expectedId)
-            )
-                return;
-
-            let id: string;
-            if (endpoint === "folder") {
-                const selectedId = await readIdentity(root).catch((error) => {
-                    if (missing(error)) return null;
-                    throw error;
-                });
-                if (!expectedId || selectedId !== expectedId)
-                    throw new Error(t("folder-different-storage"));
-                id = expectedId;
-            } else {
-                id = await initializeIdentity(root);
-            }
-            const db = await database();
-            try {
-                await db.put("handles", root, id);
-            } finally {
-                db.close();
-            }
-            if (!expectedId) {
-                localStorage.removeItem("book-store");
-                localStorage.removeItem("user-store");
-                localStorage.setItem(scopeKey, id);
-                localStorage.setItem("SYNC_ENDPOINT", "folder");
-            }
-            location.reload();
-        });
+        const id = root.name;
+        const db = await database();
+        try {
+            await db.put("handles", root, id);
+        } finally {
+            db.close();
+        }
+        if (
+            localStorage.getItem("SYNC_ENDPOINT") !== "folder" ||
+            localStorage.getItem(scopeKey) !== id ||
+            localStorage.getItem("cent-folder-layout") !== "direct"
+        ) {
+            localStorage.removeItem("book-store");
+            localStorage.removeItem("user-store");
+        }
+        localStorage.setItem(scopeKey, id);
+        localStorage.setItem("cent-folder-layout", "direct");
+        localStorage.setItem("SYNC_ENDPOINT", "folder");
+        location.reload();
     } catch (error) {
         if (error instanceof DOMException && error.name === "AbortError")
             return;
@@ -124,8 +76,23 @@ export async function authorizeFolder(modal: Modal) {
     }
 }
 
+export function showFolderReLoginToast(modal: Modal) {
+    modal.toast.error(t("folder-authorization-expired"), {
+        id: "folder-authorization-expired",
+        action: {
+            label: t("re-login"),
+            onClick: (event) => {
+                event.preventDefault();
+                void authorizeFolder(modal);
+            },
+        },
+    });
+}
+
 function segments(path: string) {
-    const parts = path.replace(/^\//, "").split("/");
+    const normalized = path.replace(/^\/+|\/+$/g, "");
+    if (!normalized) return [];
+    const parts = normalized.split("/");
     if (
         parts.some(
             (part) =>
@@ -282,14 +249,6 @@ export const FolderEndpoint: SyncEndpointFactory = {
             if (expired) return;
             expired = true;
             window.dispatchEvent(new Event("cent-folder-expired"));
-            modal.toast.error(t("folder-authorization-expired"), {
-                action: {
-                    label: t("re-login"),
-                    onClick: () => {
-                        void authorizeFolder(modal);
-                    },
-                },
-            });
         };
         const root = async () => {
             const db = await database();
@@ -304,11 +263,8 @@ export const FolderEndpoint: SyncEndpointFactory = {
                     "NotAllowedError",
                 );
             }
-            try {
-                if ((await readIdentity(handle)) === id) return handle;
-            } catch (error) {
-                if (!missing(error) && !denied(error)) throw error;
-            }
+            if (localStorage.getItem("cent-folder-layout") === "direct")
+                return handle;
             markExpired();
             throw new DOMException(
                 t("folder-authorization-expired"),
@@ -320,7 +276,15 @@ export const FolderEndpoint: SyncEndpointFactory = {
             modal,
             auth: { username: "me" },
             makeSyncer: (entryName) =>
-                createWebDAVSyncer({ remoteUrl: "", entryName }, client),
+                createWebDAVSyncer(
+                    {
+                        remoteUrl: "",
+                        entryName,
+                        baseDir: "",
+                        discoverByMetadata: true,
+                    },
+                    client,
+                ),
             storagePrefix: folderStoragePrefix(),
             validate: root,
             runExclusive: (signal, task) =>
@@ -331,8 +295,47 @@ export const FolderEndpoint: SyncEndpointFactory = {
                 ),
             deleteBookMessage: () => t("folder-delete-book-manually"),
         });
+        const members = async (book: string) =>
+            folderMembers(
+                await endpoint.getMeta(book),
+                await endpoint.getAllItems(book),
+                await endpoint.getAllZenItems(book),
+            );
+        let viewerBook: string | undefined;
+        const assertCanWrite = (book: string) => {
+            if (expired) throw new Error(t("folder-authorization-expired"));
+            if (viewerBook !== book) throw new Error(t("loading-books"));
+        };
         return {
             ...endpoint,
+            batch: async (...args) => {
+                assertCanWrite(args[0]);
+                return endpoint.batch(...args);
+            },
+            batchZen: async (...args) => {
+                assertCanWrite(args[0]);
+                return endpoint.batchZen(...args);
+            },
+            folderViewer: async (book) => {
+                const list = await members(book);
+                const saved = localStorage.getItem(folderIdentityKey(id, book));
+                viewerBook = book;
+                return (
+                    list.find((member) => String(member) === saved) ?? list[0]
+                );
+            },
+            switchFolderViewer: async (book, member) => {
+                if (!(await members(book)).some((id) => String(id) === member))
+                    return false;
+                localStorage.setItem(folderIdentityKey(id, book), member);
+                return true;
+            },
+            getCollaborators: async (book) =>
+                (await members(book)).map((member) => ({
+                    id: String(member),
+                    name: String(member),
+                    avatar_url: "/icon.png",
+                })),
             logout: async () => {
                 await endpoint.logout();
                 const db = await database();

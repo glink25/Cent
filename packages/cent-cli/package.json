@@ -1,6 +1,10 @@
 {
 	"name": "@glink25/cent-cli",
-	"version": "0.1.0",
+	"version": "0.1.1",
+	"centCliReleaseNotes": [
+		"The Cent skill points to the open-source repository, ledger design principles, Widget API 2.0, and import documentation.",
+		"Interactive CLI runs can show new npm versions and release highlights."
+	],
 	"description": "Read and write local Cent ledger files",
 	"license": "CC-BY-NC-SA-4.0",
 	"repository": {
@@ -25,6 +29,7 @@
 	},
 	"scripts": {
 		"build": "node build.mjs",
+		"test:core": "pnpm run build && node --test --test-name-pattern='^core: ' test/cli.test.mjs",
 		"test": "pnpm run build && node --test test/*.test.mjs",
 		"prepack": "node build.mjs",
 		"lint": "tsc --project tsconfig.json && biome check --diagnostic-level error"

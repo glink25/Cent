@@ -51,12 +51,15 @@ export const useUserStore = create<UserStore>()(
                     set(
                         produce((state: UserStore) => {
                             state.avatar_url = res.avatar_url;
-                            state.name = res.name;
-                            state.id = res.id;
+                            if (!StorageAPI.folderViewer || !state.id) {
+                                state.name = res.name;
+                                state.id = res.id;
+                            }
                             state.expired = undefined;
                         }),
                     );
                 } catch (error) {
+                    if (StorageAPI.type === "github") throw error;
                     if ((error as Error)?.message.includes("Bad credentials")) {
                         const { toast } = await toastLib;
                         toast.error(
@@ -85,6 +88,29 @@ export const useUserStore = create<UserStore>()(
                 }
             };
 
+            window.addEventListener("cent-github-expired", async () => {
+                if (
+                    (localStorage.getItem("SYNC_ENDPOINT") ?? "github") !==
+                        "github" ||
+                    get().expired
+                )
+                    return;
+                set({ expired: true });
+                const { toast } = await toastLib;
+                const { StorageAPI } = await loadStorageAPI();
+                toast.error(
+                    t(
+                        "token-expired-please-re-login-to-github-from-setting-page",
+                    ),
+                    {
+                        position: "top-center",
+                        action: {
+                            label: t("re-login"),
+                            onClick: () => StorageAPI.loginWith("github"),
+                        },
+                    },
+                );
+            });
             window.addEventListener("cent-folder-expired", () => {
                 set({ expired: true });
             });
@@ -126,6 +152,8 @@ export const useUserStore = create<UserStore>()(
                     );
                     return res;
                 };
+                if (localStorage.getItem("SYNC_ENDPOINT") === "folder")
+                    return run();
                 const cachedCollaborators = get().cachedCollaborators;
                 if (cachedCollaborators[repo]) {
                     run();
@@ -149,6 +177,16 @@ export const useUserStore = create<UserStore>()(
         {
             name: "user-store",
             storage: createJSONStorage(() => localStorage),
+            // A previous network failure must not restore a stale GitHub warning.
+            merge: (saved, state) => {
+                const merged = { ...state, ...(saved as Partial<UserStore>) };
+                if (
+                    (localStorage.getItem("SYNC_ENDPOINT") ?? "github") ===
+                    "github"
+                )
+                    merged.expired = undefined;
+                return merged;
+            },
             version: 0,
         },
     ),
