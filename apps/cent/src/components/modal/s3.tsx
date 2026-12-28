@@ -173,25 +173,25 @@ const LoadingForm = ({
                             </FormItem>
                         )}
                     />
-                    <FormField
-                        control={form.control}
-                        name="baseDir"
-                        render={({ field }) => (
-                            <FormItem>
-                                <FormLabel asChild>
-                                    <div>{t("s3-base-dir")}</div>
-                                </FormLabel>
-                                <FormControl>
-                                    <Input placeholder="cent" {...field} />
-                                </FormControl>
-                                <FormMessage />
-                            </FormItem>
-                        )}
-                    />
                     <div className="flex flex-col gap-4 rounded-md border p-2">
                         <div className="text-sm font-medium">
                             {t("s3-advanced-options")}
                         </div>
+                        <FormField
+                            control={form.control}
+                            name="baseDir"
+                            render={({ field }) => (
+                                <FormItem>
+                                    <FormLabel asChild>
+                                        <div>{t("s3-base-dir")}</div>
+                                    </FormLabel>
+                                    <FormControl>
+                                        <Input placeholder="cent" {...field} />
+                                    </FormControl>
+                                    <FormMessage />
+                                </FormItem>
+                            )}
+                        />
                         <FormField
                             control={form.control}
                             name="forcePathStyle"
@@ -221,6 +221,7 @@ const LoadingForm = ({
                                     </FormLabel>
                                     <FormControl>
                                         <Input
+                                            type="password"
                                             placeholder={t(
                                                 "s3-session-token-placeholder",
                                             )}

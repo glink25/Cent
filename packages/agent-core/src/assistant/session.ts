@@ -69,12 +69,21 @@ export function codeModeTerminal(value: unknown) {
     return result.success ? result.data.terminal : undefined;
 }
 
+// Embedded WebViews may not implement Promise.withResolvers.
+function activitySignal() {
+    let resolve!: () => void;
+    const promise = new Promise<void>((wake) => {
+        resolve = wake;
+    });
+    return { promise, resolve };
+}
+
 function executeWithActivity(
     tools: Map<string, Tool>,
     call: ProviderToolCall,
     context: ToolContext,
 ) {
-    let next = Promise.withResolvers<void>();
+    let next = activitySignal();
     let operation: ToolActivity | undefined;
     let complete = false;
     const active = new Set<ToolActivity>();
@@ -109,7 +118,7 @@ function executeWithActivity(
         async *updates() {
             while (!complete) {
                 await next.promise;
-                next = Promise.withResolvers<void>();
+                next = activitySignal();
                 if (!complete && operation) yield operation;
             }
         },

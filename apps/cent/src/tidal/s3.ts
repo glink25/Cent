@@ -35,11 +35,11 @@ const loadS3SDK = async () => {
     const sdk = await import("@aws-sdk/client-s3");
     return {
         S3Client: sdk.S3Client,
+        paginateListObjectsV2: sdk.paginateListObjectsV2,
         ListObjectsV2Command: sdk.ListObjectsV2Command,
         GetObjectCommand: sdk.GetObjectCommand,
         PutObjectCommand: sdk.PutObjectCommand,
         DeleteObjectCommand: sdk.DeleteObjectCommand,
-        HeadBucketCommand: sdk.HeadBucketCommand,
     };
 };
 
@@ -73,6 +73,22 @@ const createClient = async (config: {
         forcePathStyle: config.forcePathStyle,
     });
 
+    client.middlewareStack.add(
+        (next) => async (args) => {
+            try {
+                return await next(args);
+            } catch (error) {
+                if (error instanceof Error && error.name === "ExpiredToken") {
+                    throw new Error(
+                        "Session expired. Update your S3 credentials and sign in again.",
+                        { cause: error },
+                    );
+                }
+                throw error;
+            }
+        },
+        { step: "initialize", name: "centS3Session" },
+    );
     return client;
 };
 
@@ -166,13 +182,17 @@ const s3ObjectsToStructure = (
     return structure;
 };
 
+// Preserve the historical Web prefix for missing, empty or explicitly undefined settings.
+// Non-empty prefixes are object keys, so do not trim or rewrite them on upgrade.
+const s3BaseDir = (value?: string) => value || "cent";
+
 export const createS3Syncer = (cfg: S3Config): Syncer => {
     const config = {
-        baseDir: "cent",
         repoPrefix: "cent-journal",
         entryName: "ledger",
         forcePathStyle: false,
         ...cfg,
+        baseDir: s3BaseDir(cfg.baseDir),
     };
 
     // 缓存S3客户端实例和SDK命令
@@ -208,37 +228,22 @@ export const createS3Syncer = (cfg: S3Config): Syncer => {
         const storePath = `${config.baseDir}/${storeFullName}`;
 
         try {
-            const command = new commands.ListObjectsV2Command({
-                Bucket: config.bucket,
-                Prefix: `${storePath}/`,
-            });
-
-            const response = await client.send(command, {
-                abortSignal: signal,
-            });
-
-            if (!response.Contents || response.Contents.length === 0) {
-                // 目录不存在或为空，返回空结构
-                return {
-                    chunks: [],
-                    assets: [],
-                    meta: { path: "", sha: "", size: 0 },
-                } as StoreStructure;
-            }
-
-            const objects: S3Object[] = response.Contents.map(
-                (obj: {
-                    Key?: string;
-                    ETag?: string;
-                    Size?: number;
-                    LastModified?: Date;
-                }) => ({
-                    Key: obj.Key ?? "",
-                    ETag: obj.ETag ?? "",
-                    Size: obj.Size ?? 0,
-                    LastModified: obj.LastModified?.toISOString() ?? "",
-                }),
+            const objects: S3Object[] = [];
+            const pages = commands.paginateListObjectsV2(
+                { client, stopOnSameToken: true },
+                { Bucket: config.bucket, Prefix: `${storePath}/` },
+                { abortSignal: signal },
             );
+            for await (const page of pages) {
+                for (const obj of page.Contents ?? []) {
+                    objects.push({
+                        Key: obj.Key ?? "",
+                        ETag: obj.ETag ?? "",
+                        Size: obj.Size ?? 0,
+                        LastModified: obj.LastModified?.toISOString() ?? "",
+                    });
+                }
+            }
 
             return s3ObjectsToStructure(objects, config.entryName, storePath);
         } catch (e) {
@@ -456,30 +461,20 @@ export const createS3Syncer = (cfg: S3Config): Syncer => {
         const { client, commands } = await getClient();
 
         try {
-            const command = new commands.ListObjectsV2Command({
-                Bucket: config.bucket,
-                Prefix: `${config.baseDir}/`,
-                Delimiter: "/",
-            });
-
-            const response = await client.send(command);
-
-            if (!response.CommonPrefixes) {
-                return [];
-            }
-
-            // 从CommonPrefixes中提取store名称
-            return response.CommonPrefixes.map(
-                (prefix: { Prefix?: string }) => {
-                    const path = prefix.Prefix ?? "";
-                    const storeName = path
-                        .replace(`${config.baseDir}/`, "")
-                        .replace(/\/$/, "");
-                    return storeName;
-                },
-            ).filter((name: string) =>
-                name.startsWith(config.repoPrefix ?? ""),
+            const prefix = `${config.baseDir}/`;
+            const pages = commands.paginateListObjectsV2(
+                { client, stopOnSameToken: true },
+                { Bucket: config.bucket, Prefix: prefix, Delimiter: "/" },
             );
+            const stores: string[] = [];
+            for await (const page of pages) {
+                for (const { Prefix } of page.CommonPrefixes ?? []) {
+                    if (!Prefix?.startsWith(prefix)) continue;
+                    const name = Prefix.slice(prefix.length).replace(/\/$/, "");
+                    if (name.startsWith(config.repoPrefix)) stores.push(name);
+                }
+            }
+            return stores;
         } catch (e) {
             const error = e as {
                 name?: string;
@@ -520,6 +515,7 @@ export const checkS3Config = async (
         | "accessKeyId"
         | "secretAccessKey"
         | "bucket"
+        | "baseDir"
         | "forcePathStyle"
         | "sessionToken"
     >,
@@ -536,8 +532,9 @@ export const checkS3Config = async (
             forcePathStyle: config.forcePathStyle,
         });
 
-        // 尝试访问bucket
-        const command = new sdk.HeadBucketCommand({
+        const command = new sdk.ListObjectsV2Command({
+            Prefix: `${s3BaseDir(config.baseDir)}/`,
+            MaxKeys: 1,
             Bucket: config.bucket,
         });
 
