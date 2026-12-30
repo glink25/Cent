@@ -7,6 +7,7 @@ import { analyzer } from "vite-bundle-analyzer";
 import { createHtmlPlugin } from "vite-plugin-html";
 import { VitePWA } from "vite-plugin-pwa";
 import svgr from "vite-plugin-svgr";
+import vibegarden from "vibegarden/vite";
 
 // https://vite.dev/config/
 export default defineConfig(({ mode }) => {
@@ -67,6 +68,7 @@ export default defineConfig(({ mode }) => {
                 // 见 src/hooks/use-url-handler.tsx
             },
         }),
+        vibegarden(),
     ];
 
     if (shouldAnalyze) {
