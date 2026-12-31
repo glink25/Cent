@@ -2,12 +2,12 @@ import { resolve } from "node:path";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import Info from "unplugin-info/vite";
+import vibegarden from "vibegarden/vite";
 import { defineConfig, loadEnv, type PluginOption } from "vite";
 import { analyzer } from "vite-bundle-analyzer";
 import { createHtmlPlugin } from "vite-plugin-html";
 import { VitePWA } from "vite-plugin-pwa";
 import svgr from "vite-plugin-svgr";
-import vibegarden from "vibegarden/vite";
 
 // https://vite.dev/config/
 export default defineConfig(({ mode }) => {
