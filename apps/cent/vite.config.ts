@@ -2,6 +2,7 @@ import { resolve } from "node:path";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import Info from "unplugin-info/vite";
+import vibegarden from "vibegarden/vite";
 import { defineConfig, loadEnv, type PluginOption } from "vite";
 import { analyzer } from "vite-bundle-analyzer";
 import { createHtmlPlugin } from "vite-plugin-html";
@@ -67,6 +68,7 @@ export default defineConfig(({ mode }) => {
                 // 见 src/hooks/use-url-handler.tsx
             },
         }),
+        vibegarden(),
     ];
 
     if (shouldAnalyze) {
