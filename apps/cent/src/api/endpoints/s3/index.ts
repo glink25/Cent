@@ -41,6 +41,7 @@ export const S3Endpoint: SyncEndpointFactory = {
                     accessKeyId: data.accessKeyId,
                     secretAccessKey: data.secretAccessKey,
                     bucket: data.bucket,
+                    baseDir: data.baseDir,
                     forcePathStyle: data.forcePathStyle,
                     sessionToken: data.sessionToken,
                 }).catch((error) => {
@@ -72,7 +73,7 @@ export const S3Endpoint: SyncEndpointFactory = {
             accessKeyId: auth.accessKeyId,
             secretAccessKey: auth.secretAccessKey,
             bucket: auth.bucket,
-            baseDir: auth.baseDir || "cent",
+            baseDir: auth.baseDir,
             forcePathStyle: auth.forcePathStyle || false,
             sessionToken: auth.sessionToken,
         };

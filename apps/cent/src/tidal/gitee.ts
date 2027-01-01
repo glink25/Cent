@@ -440,8 +440,18 @@ export const createGiteeSyncer = (config: {
     };
 
     const fetchAllStore = async () => {
-        const repos = await giteeRequest<any[]>("GET", `/user/repos`);
-        return (repos || [])
+        const pageSize = 100;
+        type Repo = { name: string; full_name: string };
+        const repos: Repo[] = [];
+        for (let page = 1; ; page++) {
+            const batch = await giteeRequest<Repo[]>(
+                "GET",
+                `/user/repos?page=${page}&per_page=${pageSize}`,
+            );
+            repos.push(...batch);
+            if (batch.length < pageSize) break;
+        }
+        return repos
             .filter((repo) => repo.name.startsWith(repoPrefix))
             .map((repo) => repo.full_name);
     };
